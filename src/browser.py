@@ -1,0 +1,43 @@
+"""Profile trình duyệt theo tài khoản + trang có popup (port từ Cinemax Studio)."""
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PySide6.QtWebEngineWidgets import QWebEngineView
+
+import accounts
+
+_profiles: dict[str, QWebEngineProfile] = {}
+
+
+def profile_for(account_id: str, parent: QObject) -> QWebEngineProfile:
+    """Cookie và storage riêng của một tài khoản, lưu trên đĩa giữa các lần mở app."""
+    profile = _profiles.get(account_id)
+    if profile is None:
+        root = accounts.APP_DIR / "profiles" / account_id
+        profile = QWebEngineProfile(f"ElevenLabs_{account_id}", parent)
+        profile.setPersistentStoragePath(str(root / "storage"))
+        profile.setCachePath(str(root / "cache"))
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.ForcePersistentCookies)
+        _profiles[account_id] = profile
+    return profile
+
+
+class BrowserPage(QWebEnginePage):
+    """Popup đăng nhập (Google/Apple) mở thành cửa sổ thật, cùng profile."""
+
+    def __init__(self, profile: QWebEngineProfile, parent=None) -> None:
+        super().__init__(profile, parent)
+        self.popups: list[QWebEngineView] = []
+
+    def createWindow(self, _window_type):  # type: ignore[override]
+        popup = QWebEngineView()
+        popup.setAttribute(Qt.WA_DeleteOnClose)
+        popup_page = BrowserPage(self.profile(), popup)
+        popup.setPage(popup_page)
+        popup.setWindowTitle("Đăng nhập ElevenLabs")
+        popup.resize(920, 760)
+        popup.show()
+        self.popups.append(popup)
+        popup.destroyed.connect(lambda: self.popups.remove(popup) if popup in self.popups else None)
+        return popup_page

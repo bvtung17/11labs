@@ -1,0 +1,6 @@
+{
+  "accounts": [
+    {"email": "ban@example.com", "password": "mat-khau"},
+    {"email": "tai-khoan-google@example.com", "password": ""}
+  ]
+}

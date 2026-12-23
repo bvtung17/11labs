@@ -1,0 +1,83 @@
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import accounts
+from accounts import Account, account_id_for, load_accounts, load_last, save_last
+
+
+def write(path: Path, data) -> Path:
+    path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_load_valid(tmp_path):
+    path = write(tmp_path / "a.json", {"accounts": [
+        {"email": "one@x.com", "password": "p1"},
+        {"email": "two@x.com", "password": "p2"},
+    ]})
+    loaded, problems = load_accounts(path)
+    assert [(a.email, a.password) for a in loaded] == [("one@x.com", "p1"), ("two@x.com", "p2")]
+    assert problems == []
+
+
+def test_account_id_stable():
+    assert account_id_for(" A@B.c ") == account_id_for("a@b.c")
+    assert account_id_for("a@b.c") != account_id_for("z@b.c")
+    assert len(account_id_for("a@b.c")) == 12
+
+
+def test_load_missing_file(tmp_path):
+    loaded, problems = load_accounts(tmp_path / "none.json")
+    assert loaded == [] and len(problems) == 1 and "none.json" in problems[0]
+
+
+def test_load_corrupt_file_unchanged(tmp_path):
+    path = write(tmp_path / "a.json", "{oops")
+    loaded, problems = load_accounts(path)
+    assert loaded == [] and len(problems) == 1
+    assert path.read_text(encoding="utf-8") == "{oops"
+
+
+def test_load_skips_bad_rows_and_duplicates(tmp_path):
+    path = write(tmp_path / "a.json", {"accounts": [
+        {"email": "one@x.com", "password": "first"},
+        {"password": "no-email"},
+        "not-an-object",
+        {"email": "ONE@x.com", "password": "dup"},
+        {"email": "two@x.com"},
+    ]})
+    loaded, problems = load_accounts(path)
+    assert [(a.email, a.password) for a in loaded] == [("one@x.com", "first"), ("two@x.com", "")]
+    assert len(problems) == 3
+    assert any("ONE@x.com" in p for p in problems)
+
+
+def test_repr_hides_password():
+    assert "secret" not in repr(Account("id", "a@b.c", "secret"))
+
+
+def test_last_roundtrip(tmp_path):
+    state = tmp_path / "sub" / "state.json"
+    assert load_last(state) == ""
+    save_last("abc", state)
+    assert load_last(state) == "abc"
+    write(state, "{bad")
+    assert load_last(state) == ""
+
+
+def test_profile_dirs_isolated(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(accounts, "APP_DIR", tmp_path)
+    import browser
+
+    a, b = browser.profile_for("aaa", app), browser.profile_for("bbb", app)
+    assert a is browser.profile_for("aaa", app)
+    assert a.persistentStoragePath() != b.persistentStoragePath()
+    assert Path(a.persistentStoragePath()).is_relative_to(tmp_path / "profiles" / "aaa")
