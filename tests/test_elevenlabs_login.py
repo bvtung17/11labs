@@ -213,3 +213,13 @@ def test_disallowed_submit_does_not_click():
     wait(1100)
     assert status == "waiting-password"
     assert clicks(page)["signin"] == 0
+
+
+def test_authenticator_code_is_verification():
+    page = load("signin_2fa.html")
+    assert step(page) == "verification-required"
+    assert clicks(page)["signin"] == 0
+
+
+def test_authenticator_text_is_verification():
+    assert step(load("signin_2fa_text.html")) == "verification-required"

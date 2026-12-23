@@ -23,7 +23,7 @@ STATUS_SIGNED_IN = "authenticated"
 STATUS_VERIFICATION = "verification-required"
 _FINAL = {
     STATUS_SIGNED_IN: "đã đăng nhập.",
-    STATUS_VERIFICATION: "cần giải captcha / xác minh ngay trên trang.",
+    STATUS_VERIFICATION: "nhập mã xác thực (authenticator) hoặc giải captcha ngay trên trang.",
     "missing-username": "tài khoản này chưa có email trong config.",
     "missing-password": (
         "config để trống mật khẩu: đăng nhập tay (Google/Apple/SSO) trên trang."
@@ -96,6 +96,13 @@ def login_script(email: str, password: str, *, allow_submit: bool = True) -> str
       }};
       const emailField = firstVisible('input[data-testid="sign-in-email-input"]');
       const passField = firstVisible('input[data-testid="sign-in-password-input"]');
+      // 2FA step after the password (user, 2026-12-23: authenticator code). DOM not
+      // measured: generic one-time-code input or wording. The user types the code.
+      const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
+      if (!passField && (firstVisible('input[autocomplete="one-time-code"]') ||
+          /authenticator|two-factor|2fa|verification code|mã xác (?:thực|minh)/.test(bodyText))) {{
+        return {{status: 'verification-required'}};
+      }}
       if (!emailField && !passField) return {{status: 'no-form'}};
       if (!email) return {{status: 'missing-username'}};
       if (!password) return {{status: 'missing-password'}};

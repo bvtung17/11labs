@@ -18,5 +18,12 @@ Có iframe Stripe (bỏ qua).
 
 Link khác: `/app/sign-in/forgot-password`, `/app/sign-up`, `/app/sso`.
 
-Sau đăng nhập: chưa đo (cần tài khoản thật). Nhận biết đã đăng nhập theo path:
-`/app/...` và không thuộc `/app/sign-in*`, `/app/sign-up*`, `/app/sso*`. Xác nhận ở Task 4 bước kiểm tra thật.
+Sau đăng nhập (chạy thật 2026-12-23): `/app` → `/app/sign-in?redirect=%2Fapp` → sau khi đăng nhập về
+`/app/home` (điều hướng SPA). Nhận biết đã đăng nhập theo path `/app/...` ngoài `/app/sign-in*`,
+`/app/sign-up*`, `/app/sso*`; riêng `/app` trần chưa tính (có thể còn redirect).
+
+Tài khoản bật 2FA: sau mật khẩu, trang hỏi mã authenticator (6 số) — app báo
+`verification-required`, người dùng tự nhập. DOM bước này chưa đo; app nhận theo
+`input[autocomplete="one-time-code"]` hoặc chữ authenticator / two-factor / verification code.
+
+Phiên đăng nhập giữ qua lần tắt/mở app (đóng app bình thường; cookie trong profile của tài khoản).
