@@ -40,6 +40,7 @@ _TTS_PROGRESS = {
     "picker-opening": "đang mở danh sách giọng", "picker-loading": "đang mở danh sách giọng",
     "filter-opening": "đang lọc giọng theo ngôn ngữ", "filter-language": "đang lọc giọng theo ngôn ngữ",
     "rates-opening": "đang bỏ giọng tính giá riêng", "rates-excluded": "đang bỏ giọng tính giá riêng",
+    "search-clearing": "đang xóa ô tìm giọng cũ",
     "tab-explore": "đang đọc danh sách giọng", "library-loading": "đang đọc danh sách giọng",
     "tab-mine": "đang đọc giọng mặc định", "default-loading": "đang đọc giọng mặc định",
     "voice-searching": "đang tìm giọng", "voice-waiting": "đang tìm giọng",

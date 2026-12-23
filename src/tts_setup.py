@@ -163,26 +163,34 @@ def voice_list_script(language: str) -> str:
     return {status: 'filter-opening'};
   }
   // Free plan: voices with a custom credit rate are "not available for free users".
-  if (!dlg.dataset.ttsExcluded) {
-    const exclude = [...dlg.querySelectorAll('button')].find((b) => vis(b) && txt(b) === 'Exclude');
-    if (exclude) { press(exclude); dlg.dataset.ttsExcluded = '1'; return {status: 'rates-excluded'}; }
-    const rates = [...dlg.querySelectorAll('button')].find((b) => vis(b) && txt(b) === 'Custom rates');
-    if (!rates) return {status: 'picker-loading'};
-    press(rates);
+  // The filter is the aria-pressed "Exclude" toggle inside the "Custom rates" section
+  // (the section header / chevron also say "Exclude" once it is on: never press those).
+  // The picker remembers it, so press only while it is off.
+  const exclude = [...dlg.querySelectorAll('button[aria-pressed]')].find((b) => vis(b) && txt(b) === 'Exclude');
+  if (!exclude || exclude.getAttribute('aria-pressed') !== 'true') {
+    if (exclude) { press(exclude); return {status: 'rates-excluded'}; }
+    const header = [...dlg.querySelectorAll('button')].find((b) => vis(b) &&
+      [...b.querySelectorAll('span')].some((sp) => sp.textContent.trim() === 'Custom rates'));
+    if (!header) return {status: 'picker-loading'};
+    press(header);
     return {status: 'rates-opening'};
   }
+  // The picker remembers the search box too (a voice pick leaves its name there).
+  const search = [...dlg.querySelectorAll('input')].find((i) => vis(i) && /start typing/i.test(i.placeholder || ''));
+  if (search && search.value) { setValue(search, ''); return {status: 'search-clearing'}; }
   const explore = tab(dlg, 'Explore'), mine = tab(dlg, 'My voices');
   if (dlg.dataset.ttsLibrary === undefined) {
     if (explore && explore.getAttribute('aria-selected') !== 'true') { press(explore); return {status: 'tab-explore'}; }
-    // The list reloads after each filter: wait until every row is in the language.
+    // The list reloads after each filter/search change and fills in batches (real run:
+    // 8 of 30 rows at first): take it once every row is in the language and the count
+    // has not changed for 2 s, or after 20 s whatever is there.
     const rows = voiceRows(dlg);
-    const waited = +(dlg.dataset.ttsWait || 0);
-    if ((rows.length === 0 || !rows.every((r) => r.includes(language))) && waited < 8) {
-      dlg.dataset.ttsWait = waited + 1;
-      return {status: 'library-loading'};
-    }
+    const now = Date.now();
+    if (!dlg.dataset.ttsStart) dlg.dataset.ttsStart = now;
+    if (String(rows.length) !== dlg.dataset.ttsCount) { dlg.dataset.ttsCount = rows.length; dlg.dataset.ttsSince = now; }
+    const settled = rows.length > 0 && rows.every((r) => r.includes(language)) && now - dlg.dataset.ttsSince >= 2000;
+    if (!settled && now - dlg.dataset.ttsStart < 20000) return {status: 'library-loading'};
     dlg.dataset.ttsLibrary = JSON.stringify(voiceNames(dlg).filter((_, i) => rows[i].includes(language)));
-    dlg.dataset.ttsWait = 0;
   }
   if (mine && mine.getAttribute('aria-selected') !== 'true') { press(mine); return {status: 'tab-mine'}; }
   if (!dlg.dataset.ttsMineSettled) { dlg.dataset.ttsMineSettled = '1'; return {status: 'default-loading'}; }
@@ -203,6 +211,12 @@ def voice_select_script(name: str) -> str:
   }
   const dlg = dialog();
   if (!dlg) { press(sel); return {status: 'picker-opening'}; }
+  // The picker remembers its tab (the list job leaves it on "My voices"): start at Explore.
+  const explore = tab(dlg, 'Explore');
+  if (!dlg.dataset.ttsPhase) {
+    dlg.dataset.ttsPhase = 'explore';
+    if (explore && explore.getAttribute('aria-selected') !== 'true') { press(explore); return {status: 'voice-tab'}; }
+  }
   const search = [...dlg.querySelectorAll('input')].find((i) => vis(i) && /start typing|search/i.test(i.placeholder || '')
     && !/languages/i.test(i.placeholder || ''));
   if (!search) return {status: 'picker-loading'};
@@ -214,8 +228,8 @@ def voice_select_script(name: str) -> str:
   const waited = +(dlg.dataset.ttsWait || 0) + 1;
   dlg.dataset.ttsWait = waited;
   const mine = tab(dlg, 'My voices');
-  if (waited > 4 && mine && mine.getAttribute('aria-selected') !== 'true') {
-    press(mine); dlg.dataset.ttsWait = 0;
+  if (waited > 4 && dlg.dataset.ttsPhase === 'explore' && mine) {
+    press(mine); dlg.dataset.ttsWait = 0; dlg.dataset.ttsPhase = 'mine';
     return {status: 'voice-tab'};
   }
   return {status: 'voice-waiting'};

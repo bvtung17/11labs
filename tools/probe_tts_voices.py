@@ -34,15 +34,11 @@ const rows = () => [...dialog().querySelectorAll('button[aria-label^="Select "]'
 """
 LANG = sys.argv[2]
 STEPS = [
-    ("chips", r"""const name = txt(document.querySelector('[data-testid=tts-voice-selector]')).split(' - ')[0];
-      JSON.stringify({name, chips: [...document.querySelectorAll('button')].filter(vis).filter(b => b.dataset.testid !== 'tts-voice-selector' && (txt(b).startsWith(name) || /auto-select/i.test(txt(b))))
-        .map(b => ({text: txt(b), aria: b.getAttribute('aria-label'), testid: b.dataset.testid, haspopup: b.getAttribute('aria-haspopup')}))})""", 300),
-    ("press_chip", r"""const name = txt(document.querySelector('[data-testid=tts-voice-selector]')).split(' - ')[0];
-      const chip = [...document.querySelectorAll('button')].filter(vis).find(b => b.dataset.testid !== 'tts-voice-selector' && (txt(b).startsWith(name) || /auto-select/i.test(txt(b))));
-      if (chip) press(chip); JSON.stringify(chip ? txt(chip) : 'NO CHIP')""", 3000),
-    ("chip_popup", r"""JSON.stringify([...document.querySelectorAll('[role=dialog], [role=menu], [role=listbox], [data-radix-popper-content-wrapper]')].filter(vis)
-        .map(p => ({role: p.getAttribute('role'), text: txt(p).slice(0, 200), items: [...p.querySelectorAll('button, [role=menuitem], [role=option], [role=switch], [role=tab]')].filter(vis).slice(0, 15)
-          .map(e => ({text: txt(e), aria: e.getAttribute('aria-label'), role: e.getAttribute('role')}))})))""", 500),
+    ("open_picker", "press(document.querySelector('[data-testid=tts-voice-selector]')); 'ok'", 3000),
+    ("toggle_state", r"""const t = [...dialog().querySelectorAll('button[aria-pressed]')].filter(b => txt(b) === 'Exclude');
+      const pill = dialog().querySelector('[data-testid=filter-section-selection-pill]');
+      JSON.stringify({toggles: t.map(b => ({pressed: b.getAttribute('aria-pressed'), vis: vis(b)})), pills: [...dialog().querySelectorAll('[data-testid=filter-section-selection-pill]')].map(p => p.textContent),
+        search: [...dialog().querySelectorAll('input')].map(i => i.value)})""", 300),
 ]
 
 app = QApplication([])

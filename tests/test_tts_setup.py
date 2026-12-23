@@ -44,7 +44,7 @@ def js(page, script):
     return box.get("r")
 
 
-def run(page, make_script, done, max_attempts=80):
+def run(page, make_script, done, max_attempts=400):
     runner = StepRunner(page, make_script, done, retry_ms=50, max_attempts=max_attempts)
     result = {}
     loop = QEventLoop()
@@ -160,3 +160,40 @@ def test_runner_stops_when_page_leaves_tts():
     page._url = QUrl("https://elevenlabs.io/app/sign-in")
     wait(100)
     assert page.calls == 1 and seen == ["left-page"]
+
+
+def test_select_after_listing_returns_to_explore():
+    # Real run 2026-12-23: the list job leaves the picker on "My voices" (remembered),
+    # so picking a library voice next must go back to "Explore".
+    page = load()
+    assert run(page, lambda: voice_list_script("Vietnamese"), {"voices"})["status"] == "voices"
+    result = run(page, lambda: voice_select_script("Ninh Đôn – Deep & Warm"), {"voice-done"})
+    assert result["status"] == "voice-done"
+    assert js(page, "document.getElementById('voice').textContent") == "Ninh Đôn – Deep & Warm"
+
+
+def test_voice_list_keeps_exclude_on_when_remembered():
+    # Real picker remembers "Exclude"; pressing the toggle again would turn it OFF.
+    page = load()
+    js(page, "window.presetExclude(); 1")
+    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
+    assert "Paid Voice - Custom Rate" not in result["data"]["library"]
+    assert js(page, "document.getElementById('exclude').getAttribute('aria-pressed')") == "true"
+    assert "exclude:false" not in js(page, "window.log")
+
+
+def test_voice_list_clears_remembered_search():
+    # Real run: picking a voice leaves its name in the (remembered) search box,
+    # which would cut the next voice list down to that name.
+    page = load()
+    assert run(page, lambda: voice_select_script("Ninh Đôn – Deep & Warm"), {"voice-done"})["status"] == "voice-done"
+    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
+    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
+
+
+def test_voice_list_waits_for_list_to_settle():
+    # Real run: right after clearing the search the list held 8 of 30 rows.
+    page = load()
+    js(page, "window.slowRows = true; 1")
+    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
+    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]

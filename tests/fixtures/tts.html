@@ -24,8 +24,11 @@ const on = (el, fn) => el.addEventListener('pointerdown', fn);
   <h2>Select a voice</h2>
   <button id="langfilter">Select Language</button>
   <div id="filterlist" style="display:none"><input placeholder="Search languages"></div>
-  <button id="rates" data-state="closed">Custom rates</button>
-  <button id="exclude" style="display:none">Exclude</button>
+  <div id="ratesSection">
+    <button id="rates" aria-expanded="false" data-state="closed"><span>Custom rates</span><span id="ratesValue"></span></button>
+    <button aria-hidden="true" tabindex="-1" id="ratesChevron"><span data-testid="filter-section-selection-pill" id="ratesPill"></span>›</button>
+    <div id="ratesBody" hidden><button id="exclude" aria-pressed="false">Exclude</button></div>
+  </div>
   <button role="tab" id="tab-explore" aria-selected="true" data-state="active">Explore</button>
   <button role="tab" id="tab-mine" aria-selected="false" data-state="inactive">My voices</button>
   <input id="search" placeholder="Start typing to search...">
@@ -65,12 +68,20 @@ on(document.getElementById('fx'), (e) => {
   e.currentTarget.setAttribute('aria-expanded', String(!open)); e.currentTarget.dataset.state = open ? 'closed' : 'open';
   document.getElementById('fxbody').style.display = open ? 'none' : 'block';
 });
+// window.slowRows: like the real list, every reload shows a first batch, the rest later.
 function renderRows() {
+  clearTimeout(renderRows.timer);
+  drawRows(window.slowRows ? 1 : Infinity);
+  if (window.slowRows) renderRows.timer = setTimeout(() => drawRows(Infinity), 1500);
+}
+function drawRows(batch) {
   const rows = document.getElementById('rows'); rows.innerHTML = '';
   const items = state.tab === 'mine' ? MINE.map((n) => [n, 'English', false])
     : LIB.filter(([n, l, paid]) => (!state.filter || l === state.filter) && !(state.exclude && paid));
+  let shown = 0;
   for (const [name, lang] of items) {
     if (state.search && !name.toLowerCase().includes(state.search.toLowerCase())) continue;
+    if (shown++ >= batch) break;
     const row = document.createElement('div');
     row.innerHTML = `<span>${name} ${lang} 2y 1K</span><button aria-label="Play">Play</button>`;
     const use = document.createElement('button'); use.textContent = 'Use'; use.setAttribute('aria-label', 'Select ' + name);
@@ -81,12 +92,8 @@ function renderRows() {
     row.appendChild(use); rows.appendChild(row);
   }
 }
+// Like the real picker (2026-12-23): tab, language filter and search survive closing it.
 on(document.getElementById('voice'), () => {
-  Object.assign(state, {filter: '', exclude: false, tab: 'explore', search: ''});
-  document.getElementById('search').value = ''; document.getElementById('langfilter').textContent = 'Select Language';
-  document.getElementById('exclude').style.display = 'none';
-  for (const t of ['explore', 'mine']) { const b = document.getElementById('tab-' + t);
-    b.setAttribute('aria-selected', String(t === 'explore')); b.dataset.state = t === 'explore' ? 'active' : 'inactive'; }
   document.getElementById('picker').style.display = 'block'; renderRows();
 });
 on(document.getElementById('langfilter'), () => {
@@ -100,9 +107,18 @@ on(document.getElementById('langfilter'), () => {
   }
   box.style.display = 'block';
 });
-on(document.getElementById('rates'), () => { document.getElementById('exclude').style.display = 'inline-block'; });
+// Custom rates (measured): header + chevron (shows the "Exclude" pill when on) toggle the section;
+// the real filter is the aria-pressed "Exclude" button inside, a toggle.
+const toggleRates = () => { const body = document.getElementById('ratesBody'); body.hidden = !body.hidden;
+  document.getElementById('rates').setAttribute('aria-expanded', String(!body.hidden)); };
+on(document.getElementById('rates'), toggleRates);
+on(document.getElementById('ratesChevron'), toggleRates);
+const showRates = () => { const t = state.exclude ? 'Exclude' : '';
+  document.getElementById('ratesValue').textContent = t; document.getElementById('ratesPill').textContent = t;
+  document.getElementById('exclude').setAttribute('aria-pressed', String(state.exclude)); };
 document.getElementById('exclude').addEventListener('click', () => {
-  state.exclude = !state.exclude; setTimeout(renderRows, 0); window.log.push('exclude:' + state.exclude); });
+  state.exclude = !state.exclude; showRates(); setTimeout(renderRows, 0); window.log.push('exclude:' + state.exclude); });
+window.presetExclude = () => { state.exclude = true; showRates(); };
 for (const t of ['explore', 'mine']) on(document.getElementById('tab-' + t), () => {
   state.tab = t;
   for (const u of ['explore', 'mine']) { const b = document.getElementById('tab-' + u);
