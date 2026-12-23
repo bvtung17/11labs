@@ -257,3 +257,14 @@ def test_voice_select_clears_remembered_language_filter():
     result = run(page, lambda: voice_select_script("Ninh Đôn – Deep & Warm"), {"voice-done"})
     assert result["status"] == "voice-done"
     assert js(page, "document.getElementById('voice').textContent") == "Ninh Đôn – Deep & Warm"
+
+
+def test_settings_expand_collapsed_language_row():
+    # Real bug (2026-12-23, second account): the Language row was collapsed, the combobox missing,
+    # and apply stopped at "panel-opening".
+    page = load()
+    js(page, "window.makeCollapsed(); 1")
+    result = run(page, lambda: settings_script("Vietnamese", 35, 80), {"settings-done"})
+    assert result["status"] == "settings-done", result
+    assert js(page, "document.getElementById('lang').textContent") == "Vietnamese"
+    assert slider(page, "Stability") == "0.35"

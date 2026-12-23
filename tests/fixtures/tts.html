@@ -135,6 +135,14 @@ const showRates = () => { const t = state.exclude ? 'Exclude' : '';
 document.getElementById('exclude').addEventListener('click', () => {
   state.exclude = !state.exclude; showRates(); setTimeout(renderRows, 0); window.log.push('exclude:' + state.exclude); });
 window.presetExclude = () => { state.exclude = true; showRates(); };
+// Measured on a second account (2026-12-23): "Language" is a closed Radix collapsible row;
+// the "Language override" combobox only exists once it is expanded.
+window.makeCollapsed = () => {
+  const lang = document.getElementById('lang'); const row = document.createElement('button');
+  row.textContent = 'Language'; row.setAttribute('aria-expanded', 'false'); row.dataset.state = 'closed';
+  lang.before(row); lang.remove();
+  on(row, () => { row.setAttribute('aria-expanded', 'true'); row.dataset.state = 'open'; row.after(lang); window.log.push('language-row'); });
+};
 for (const t of ['explore', 'mine']) on(document.getElementById('tab-' + t), () => {
   state.tab = t;
   for (const u of ['explore', 'mine']) { const b = document.getElementById('tab-' + u);

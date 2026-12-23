@@ -105,7 +105,12 @@ def settings_script(language: str, stability: int, similarity: int) -> str:
   const st = slider('Stability'), si = slider('Similarity');
   const lang = document.querySelector('[role=combobox][aria-label="Language override"]');
   const model = document.querySelector('[data-testid="tts-model-selector"]');
-  if (!vis(st) || !vis(si) || !lang || !model) return {status: openPanel() ? 'panel-opening' : 'loading'};
+  if (!vis(st) || !vis(si) || !model) return {status: openPanel() ? 'panel-opening' : 'loading'};
+  if (!lang) {  // some accounts show "Language" as a closed collapsible row: the combobox appears once open
+    const row = [...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => vis(b) && /^Language\b/.test(txt(b)));
+    if (row) { press(row); return {status: 'language-expanding'}; }
+    return {status: 'loading'};
+  }
   const wanted = language || autoLanguage;
   if (txt(lang) !== wanted) {
     const options = [...document.querySelectorAll('[role=listbox] [role=option]')].filter(vis);
