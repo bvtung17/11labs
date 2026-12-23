@@ -1,0 +1,195 @@
+"""Tự đăng nhập ElevenLabs bằng tài khoản đang chọn (port ChatGptLoginAutofill).
+
+Selector đo ngày 2026-12-23: docs/elevenlabs-dom.md. Mỗi lần chạy script làm
+một bước rồi trả trạng thái JSON; vòng lặp chạy lại mỗi LOGIN_RETRY_MS, tối đa
+LOGIN_MAX_ATTEMPTS lần. App không bao giờ giải captcha: gặp hCaptcha challenge
+hiện lên thì dừng và để người dùng làm trên trang.
+"""
+from __future__ import annotations
+
+import json
+from typing import Callable
+
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+
+SIGNIN_URL = "https://elevenlabs.io/app/sign-in"
+APP_URL = "https://elevenlabs.io/app"
+HOST = "elevenlabs.io"
+AUTH_PATHS = ("/app/sign-in", "/app/sign-up", "/app/sso")
+LOGIN_RETRY_MS = 1200
+LOGIN_MAX_ATTEMPTS = 20
+
+STATUS_SIGNED_IN = "authenticated"
+STATUS_VERIFICATION = "verification-required"
+_FINAL = {
+    STATUS_SIGNED_IN: "đã đăng nhập.",
+    STATUS_VERIFICATION: "cần giải captcha / xác minh ngay trên trang.",
+    "missing-username": "tài khoản này chưa có email trong config.",
+    "missing-password": (
+        "config để trống mật khẩu: đăng nhập tay (Google/Apple/SSO) trên trang."
+    ),
+}
+_PROGRESS = {
+    "submitted-password": "đã gửi email và mật khẩu",
+    "waiting-password": "đang chờ ElevenLabs trả lời",
+}
+
+
+def _path(url: QUrl) -> str:
+    return url.path().rstrip("/") or "/"
+
+
+def is_signin_url(url: QUrl) -> bool:
+    """Trang có form đăng nhập (không tính quên mật khẩu / đăng ký)."""
+    return url.host().casefold() == HOST and _path(url) == "/app/sign-in"
+
+
+def is_signed_in_url(url: QUrl) -> bool:
+    path = _path(url)
+    return (
+        url.host().casefold() == HOST
+        and (path == "/app" or path.startswith("/app/"))
+        and not path.startswith(AUTH_PATHS)
+    )
+
+
+def login_script(email: str, password: str) -> str:
+    """Một bước đăng nhập; trang trả JSON {"status": ...}."""
+    return f"""
+    JSON.stringify((() => {{
+      const email = {json.dumps(email)};
+      const password = {json.dumps(password)};
+      const path = location.pathname.replace(/\\/+$/, '');
+      const authPaths = {json.dumps(list(AUTH_PATHS))};
+      if (location.hostname === {json.dumps(HOST)} && (path === '/app' || path.startsWith('/app/'))
+          && !authPaths.some((p) => path.startsWith(p))) {{
+        return {{status: 'authenticated'}};
+      }}
+      const visible = (element) => {{
+        if (!element) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.visibility !== 'hidden' && style.display !== 'none' &&
+          rect.width > 0 && rect.height > 0;
+      }};
+      const firstVisible = (selector) =>
+        Array.from(document.querySelectorAll(selector)).find(visible) || null;
+      // hCaptcha invisible is always loaded; only a shown challenge needs the user.
+      if (firstVisible('iframe[src*="hcaptcha"][src*="frame=challenge"], '
+          + 'iframe[src*="challenges.cloudflare.com"]')) {{
+        return {{status: 'verification-required'}};
+      }}
+      const setValue = (field, value) => {{
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype, 'value').set;
+        setter.call(field, value);
+        field.dispatchEvent(new Event('input', {{bubbles: true}}));
+        field.dispatchEvent(new Event('change', {{bubbles: true}}));
+        field.dispatchEvent(new Event('blur', {{bubbles: true}}));
+      }};
+      const emailField = firstVisible('input[data-testid="sign-in-email-input"]');
+      const passField = firstVisible('input[data-testid="sign-in-password-input"]');
+      if (!emailField && !passField) return {{status: 'no-form'}};
+      if (!email) return {{status: 'missing-username'}};
+      if (!password) return {{status: 'missing-password'}};
+      // Marker on window, not the button: a re-render after a wrong password
+      // must not submit again (each wrong try risks a captcha or lockout).
+      if (window.__elevenAutoSubmitted) return {{status: 'waiting-password'}};
+      // Never pick by type=submit: Google/Apple buttons are submit buttons too.
+      const button = firstVisible('button[data-testid="sign-in-submit-button"]');
+      if (!button) return {{status: 'no-form'}};
+      if (emailField) setValue(emailField, email);
+      if (passField) setValue(passField, password);
+      if (button.disabled) return {{status: 'filled-password'}};
+      window.__elevenAutoSubmitted = true;
+      setTimeout(() => button.click(), 150);
+      return {{status: 'submitted-password'}};
+    }})());
+    """
+
+
+class LoginAutofill(QObject):
+    """Đăng nhập ``page`` bằng ``credentials()`` mỗi khi trang tới form sign-in."""
+
+    status_changed = Signal(str)
+
+    def __init__(
+        self,
+        page,
+        credentials: Callable[[], tuple[str, str]],
+        parent: QObject | None = None,
+        *,
+        retry_ms: int = LOGIN_RETRY_MS,
+        max_attempts: int = LOGIN_MAX_ATTEMPTS,
+    ) -> None:
+        super().__init__(parent)
+        self._page = page
+        self._credentials = credentials
+        self._retry_ms = retry_ms
+        self._max_attempts = max_attempts
+        self._generation = 0
+        self._attempts = 0
+        self._last_status = ""
+        self.state = ""
+        page.loadFinished.connect(lambda ok: ok and self.start())
+        # /app redirects to sign-in client-side: no loadFinished for that.
+        page.urlChanged.connect(lambda _url: self.start())
+
+    def _url(self) -> QUrl:
+        try:
+            return self._page.url()
+        except RuntimeError:  # the page was deleted
+            return QUrl()
+
+    def start(self) -> None:
+        if not is_signin_url(self._url()):
+            return
+        self._generation += 1
+        self._attempts = 0
+        self._last_status = ""
+        self.state = ""
+        self._step(self._generation)
+
+    def stop(self) -> None:
+        self._generation += 1
+
+    def _step(self, generation: int) -> None:
+        if generation != self._generation:
+            return
+        email, password = self._credentials()
+        self._attempts += 1
+        try:
+            self._page.runJavaScript(
+                login_script(email, password),
+                0,
+                lambda result, current=generation: self._on_result(current, result),
+            )
+        except RuntimeError:  # the page was deleted
+            self._generation += 1
+
+    def _on_result(self, generation: int, result: object) -> None:
+        if generation != self._generation:
+            return
+        try:
+            status = str(json.loads(result).get("status") or "")
+        except (TypeError, ValueError, AttributeError):
+            status = ""
+        if status in _FINAL:
+            self.state = status
+            if status != self._last_status:
+                self.status_changed.emit("Đăng nhập ElevenLabs: " + _FINAL[status])
+            self._last_status = status
+            self._generation += 1
+            return
+        if status != self._last_status and status in _PROGRESS:
+            self.status_changed.emit(f"Đăng nhập ElevenLabs: {_PROGRESS[status]}…")
+        self._last_status = status
+        if self._attempts >= self._max_attempts:
+            self.state = "failed"
+            self.status_changed.emit(
+                "Đăng nhập ElevenLabs: không tự hoàn tất được (sai mật khẩu?); "
+                "hãy kiểm tra và đăng nhập trực tiếp trên trang."
+            )
+            self._generation += 1
+            return
+        QTimer.singleShot(self._retry_ms, lambda current=generation: self._step(current))

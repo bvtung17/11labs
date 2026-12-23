@@ -1,0 +1,17 @@
+<!doctype html><html><body>
+<script>window.clicks = {google: 0, signin: 0};</script>
+<!-- ElevenLabs renders a second, hidden copy of the form -->
+<form style="display:none" onsubmit="return false">
+  <input name="email" type="email" data-testid="sign-in-email-input">
+  <input name="password" type="password" data-testid="sign-in-password-input">
+  <button type="submit" data-testid="sign-in-submit-button" onclick="window.clicks.signin += 100">Sign in</button>
+</form>
+<form onsubmit="return false">
+  <button type="submit" onclick="window.clicks.google++">Sign in with Google</button>
+  <input name="email" type="email" data-testid="sign-in-email-input">
+  <input name="password" type="password" data-testid="sign-in-password-input">
+  <button type="submit" data-testid="sign-in-submit-button" onclick="window.clicks.signin++">Sign in</button>
+</form>
+<iframe style="display:none" src="data:text/html,hcaptcha#frame=checkbox-invisible"></iframe>
+<iframe style="visibility:hidden" width="300" height="300" src="data:text/html,hcaptcha#frame=challenge"></iframe>
+</body></html>
