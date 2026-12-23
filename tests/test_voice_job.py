@@ -107,6 +107,7 @@ def test_free_tier_block_stops_the_job(tmp_path):
     todo = parts(tmp_path, "Một.")
     result = run(page, todo)
     assert result["status"] == "error" and "Unusual activity" in result["message"]
+    assert "tạm khóa gói free" in result["message"] and "Free tier usage" not in result["message"]  # short, in Vietnamese
     assert not todo[0].path.exists()
 
 

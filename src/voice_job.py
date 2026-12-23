@@ -79,7 +79,8 @@ class VoiceJob(QObject):
             self._finish(QUOTA, f"{label.lower()}: {data.get('message', 'hết credit')}")
             return
         reasons = {
-            "blocked": f"ElevenLabs từ chối tạo giọng: {data.get('message', '')}",
+            "blocked": "ElevenLabs tạm khóa gói free từ mạng (địa chỉ IP) này (\"Unusual activity detected\"). "
+                       "Đổi tài khoản free không giúp được; chờ ElevenLabs mở lại hoặc dùng tài khoản trả phí.",
             "clear-missing": "Không tìm thấy nút xóa văn bản (Clear text) trên trang.",
             "paste-mismatch": "Văn bản trong ô soạn khác văn bản đã dán.",
             "left-page": "Đã rời trang Text to Speech.",
