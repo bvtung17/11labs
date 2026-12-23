@@ -86,15 +86,37 @@ def _state_path() -> Path:
     return APP_DIR / "state.json"
 
 
-def load_last(path: Path | None = None) -> str:
+def _load_state(path: Path | None) -> dict:
     try:
-        value = json.loads((path or _state_path()).read_text(encoding="utf-8")).get("last", "")
-    except (OSError, ValueError, AttributeError):
-        return ""
+        state = json.loads((path or _state_path()).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _save_state(path: Path | None, **changes: object) -> None:
+    """Ghi đè từng khóa, giữ các khóa khác (tài khoản cuối + cấu hình TTS chung một file)."""
+    path = path or _state_path()
+    state = _load_state(path)
+    state.update(changes)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def load_last(path: Path | None = None) -> str:
+    value = _load_state(path).get("last", "")
     return value if isinstance(value, str) else ""
 
 
 def save_last(account_id: str, path: Path | None = None) -> None:
-    path = path or _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"last": account_id}), encoding="utf-8")
+    _save_state(path, last=account_id)
+
+
+def load_tts(path: Path | None = None) -> dict:
+    """Cấu hình Text to Speech: {"language", "preset", "voice"} ("" voice = Auto-select)."""
+    value = _load_state(path).get("tts", {})
+    return value if isinstance(value, dict) else {}
+
+
+def save_tts(config: dict, path: Path | None = None) -> None:
+    _save_state(path, tts=config)

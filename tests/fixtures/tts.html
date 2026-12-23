@@ -1,0 +1,115 @@
+<!doctype html><html><body>
+<!-- Replica of the ElevenLabs TTS settings panel (DOM measured 2026-12-23, tools/probe_tts*.py).
+     Menus open on pointerdown like Radix; slider values update asynchronously like React. -->
+<script>
+window.log = [];
+const on = (el, fn) => el.addEventListener('pointerdown', fn);
+</script>
+<div id="panel">
+  <label>Voice</label><button>Recommend</button>
+  <button data-testid="tts-voice-selector" id="voice" aria-label="Select voice - Adam - Dominant, Firm">Adam - Dominant, Firm</button>
+  <label>Model</label><button data-testid="tts-model-selector" id="model">Eleven v4</button>
+  <button>Stability</button><button>50%</button>
+  <span role="slider" aria-label="Stability" tabindex="0" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0.5" style="display:inline-block;width:200px;height:10px">Stability</span>
+  <button>Similarity</button><button>75%</button>
+  <span role="slider" aria-label="Similarity" tabindex="0" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0.75" style="display:inline-block;width:200px;height:10px">Similarity</span>
+  <button>Language</button><button>Auto</button>
+  <button role="combobox" aria-label="Language override" id="lang">Auto (Recommended)</button>
+  <button id="fx" aria-expanded="false" data-state="closed">Audio effects</button><button data-state="closed"></button>
+  <div id="fxbody" style="display:none"><button>Add effect</button></div>
+  <button>Output Format</button><button role="combobox" aria-label="Output format">MP3 44.1 kHz (128kbps)</button>
+</div>
+<div id="langlist" role="listbox" style="display:none"></div>
+<div id="picker" role="dialog" style="display:none">
+  <h2>Select a voice</h2>
+  <button id="langfilter">Select Language</button>
+  <div id="filterlist" style="display:none"><input placeholder="Search languages"></div>
+  <button id="rates" data-state="closed">Custom rates</button>
+  <button id="exclude" style="display:none">Exclude</button>
+  <button role="tab" id="tab-explore" aria-selected="true" data-state="active">Explore</button>
+  <button role="tab" id="tab-mine" aria-selected="false" data-state="inactive">My voices</button>
+  <input id="search" placeholder="Start typing to search...">
+  <div id="rows"></div>
+</div>
+<script>
+const LIB = [
+  ['Minh Khoi - Natural Storyteller', 'Vietnamese', false], ['Ninh Đôn – Deep & Warm', 'Vietnamese', false],
+  ['Paid Voice - Custom Rate', 'Vietnamese', true], ['Jessica - Playful, Bright, Warm', 'English', false]];
+const MINE = ['Roger - Laid-Back, Casual, Resonant', 'Sarah - Mature, Reassuring, Confident'];
+const state = {filter: '', exclude: false, tab: 'explore', search: ''};
+const slider = (name) => document.querySelector(`[role=slider][aria-label=${name}]`);
+for (const name of ['Stability', 'Similarity']) {
+  slider(name).addEventListener('keydown', (e) => {
+    const step = {ArrowRight: 0.01, ArrowLeft: -0.01, PageUp: 0.1, PageDown: -0.1}[e.key];
+    if (step === undefined) return;
+    const s = slider(name);
+    const next = Math.min(1, Math.max(0, Math.round((+s.getAttribute('aria-valuenow') + step) * 100) / 100));
+    setTimeout(() => s.setAttribute('aria-valuenow', String(next)), 0);  // React re-renders later
+  });
+}
+const LANGS = ['Auto (Recommended)', 'English', 'Japanese', 'Vietnamese'];
+on(document.getElementById('lang'), () => {
+  const list = document.getElementById('langlist');
+  list.innerHTML = '';
+  for (const l of LANGS) {
+    const o = document.createElement('div'); o.setAttribute('role', 'option');
+    if (l !== LANGS[0]) o.setAttribute('aria-label', l);
+    o.textContent = l; o.style.cssText = 'height:16px';
+    on(o, () => { document.getElementById('lang').textContent = l; list.style.display = 'none'; window.log.push('lang:' + l); });
+    list.appendChild(o);
+  }
+  list.style.display = 'block';
+});
+on(document.getElementById('fx'), (e) => {
+  const open = e.currentTarget.getAttribute('aria-expanded') === 'true';
+  e.currentTarget.setAttribute('aria-expanded', String(!open)); e.currentTarget.dataset.state = open ? 'closed' : 'open';
+  document.getElementById('fxbody').style.display = open ? 'none' : 'block';
+});
+function renderRows() {
+  const rows = document.getElementById('rows'); rows.innerHTML = '';
+  const items = state.tab === 'mine' ? MINE.map((n) => [n, 'English', false])
+    : LIB.filter(([n, l, paid]) => (!state.filter || l === state.filter) && !(state.exclude && paid));
+  for (const [name, lang] of items) {
+    if (state.search && !name.toLowerCase().includes(state.search.toLowerCase())) continue;
+    const row = document.createElement('div');
+    row.innerHTML = `<span>${name} ${lang} 2y 1K</span><button aria-label="Play">Play</button>`;
+    const use = document.createElement('button'); use.textContent = 'Use'; use.setAttribute('aria-label', 'Select ' + name);
+    use.addEventListener('click', () => {
+      const v = document.getElementById('voice'); v.textContent = name; v.setAttribute('aria-label', 'Select voice - ' + name);
+      document.getElementById('picker').style.display = 'none'; window.log.push('use:' + name);
+    });
+    row.appendChild(use); rows.appendChild(row);
+  }
+}
+on(document.getElementById('voice'), () => {
+  Object.assign(state, {filter: '', exclude: false, tab: 'explore', search: ''});
+  document.getElementById('search').value = ''; document.getElementById('langfilter').textContent = 'Select Language';
+  document.getElementById('exclude').style.display = 'none';
+  for (const t of ['explore', 'mine']) { const b = document.getElementById('tab-' + t);
+    b.setAttribute('aria-selected', String(t === 'explore')); b.dataset.state = t === 'explore' ? 'active' : 'inactive'; }
+  document.getElementById('picker').style.display = 'block'; renderRows();
+});
+on(document.getElementById('langfilter'), () => {
+  const box = document.getElementById('filterlist');
+  box.querySelectorAll('[role=option]').forEach((o) => o.remove());
+  for (const l of LANGS.slice(1)) {
+    const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = l; o.style.cssText = 'height:16px';
+    on(o, () => { state.filter = l; box.style.display = 'none'; document.getElementById('langfilter').textContent = l;
+      setTimeout(renderRows, 0); window.log.push('filter:' + l); });
+    box.appendChild(o);
+  }
+  box.style.display = 'block';
+});
+on(document.getElementById('rates'), () => { document.getElementById('exclude').style.display = 'inline-block'; });
+document.getElementById('exclude').addEventListener('click', () => {
+  state.exclude = !state.exclude; setTimeout(renderRows, 0); window.log.push('exclude:' + state.exclude); });
+for (const t of ['explore', 'mine']) on(document.getElementById('tab-' + t), () => {
+  state.tab = t;
+  for (const u of ['explore', 'mine']) { const b = document.getElementById('tab-' + u);
+    b.setAttribute('aria-selected', String(u === t)); b.dataset.state = u === t ? 'active' : 'inactive'; }
+  setTimeout(renderRows, 0);
+});
+document.getElementById('search').addEventListener('input', (e) => { state.search = e.target.value; setTimeout(renderRows, 0); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('picker').style.display = 'none'; });
+</script>
+</body></html>

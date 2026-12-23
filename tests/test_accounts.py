@@ -128,3 +128,15 @@ def test_save_accounts_roundtrip(tmp_path):
     loaded, problems = load_accounts(path)
     assert loaded == rows and problems == []
     assert not list(path.parent.glob("*.tmp"))  # written via temp file + replace
+
+
+def test_tts_config_roundtrip_keeps_last(tmp_path):
+    from accounts import load_tts, save_tts
+
+    state = tmp_path / "state.json"
+    save_last("acc1", state)
+    assert load_tts(state) == {}
+    save_tts({"language": "Vietnamese", "preset": "Phim tài liệu", "voice": ""}, state)
+    save_last("acc2", state)
+    assert load_tts(state) == {"language": "Vietnamese", "preset": "Phim tài liệu", "voice": ""}
+    assert load_last(state) == "acc2"

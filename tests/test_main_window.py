@@ -140,3 +140,70 @@ def test_apply_config_saves_and_reloads(config):
 
 def test_otp_empty_without_secret(config):
     assert make(config).autofill._otp() == ""
+
+
+def test_tts_controls_initial_state(config):
+    from tts_setup import PRESETS
+
+    window = make(config)
+    assert window.lang_combo.count() == 130 and window.lang_combo.currentData() is None
+    assert window.preset_combo.count() == len(PRESETS)
+    assert not window.voice_combo.isEnabled()  # pick the target language first
+    assert not window.apply_button.isEnabled()
+
+
+def test_choose_language_enables_voice_and_saves(config):
+    window = make(config)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
+    assert window.voice_combo.isEnabled() and window.apply_button.isEnabled()
+    assert window.voice_combo.count() == 1 and window.voice_combo.currentData() == ""  # Auto-select
+    assert accounts.load_tts()["language"] == "Vietnamese"
+
+
+def test_voice_list_fills_combo(config):
+    window = make(config)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
+    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": ["Roger - Laid-Back"]})
+    items = [(window.voice_combo.itemText(i), window.voice_combo.itemData(i)) for i in range(window.voice_combo.count())]
+    assert items[0][1] == ""
+    assert ("Minh Khoi - Natural Storyteller", "Minh Khoi - Natural Storyteller") in items
+    assert ("Roger - Laid-Back (mặc định)", "Roger - Laid-Back") in items
+    assert "2" in window.status_label.text() or "1" in window.status_label.text()
+
+
+def test_tts_config_restored(config):
+    window = make(config)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
+    window.preset_combo.setCurrentIndex(window.preset_combo.findData("Phim tài liệu"))
+    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    window.voice_combo.setCurrentIndex(window.voice_combo.findData("Minh Khoi - Natural Storyteller"))
+    assert accounts.load_tts() == {"language": "Vietnamese", "preset": "Phim tài liệu",
+                                   "voice": "Minh Khoi - Natural Storyteller"}
+    again = make(config)
+    assert again.lang_combo.currentData() == "Vietnamese"
+    assert again.preset_combo.currentData() == "Phim tài liệu"
+    assert again.voice_combo.currentData() == "Minh Khoi - Natural Storyteller"
+
+
+def test_changing_language_resets_voice(config):
+    window = make(config)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
+    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    window.voice_combo.setCurrentIndex(1)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Japanese"))
+    assert window.voice_combo.count() == 1 and accounts.load_tts()["voice"] == ""
+
+
+def test_settings_result_reports_model_and_effects(config):
+    window = make(config)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
+    window._on_settings("settings-done", {"model": "Eleven Multilingual v2", "effects": ["Reverb"]})
+    text = window.status_label.text()
+    assert "Eleven Multilingual v2" in text and "Reverb" in text
+
+
+def test_settings_result_ok(config):
+    window = make(config)
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
+    assert "Vietnamese" in window.status_label.text() and "⚠" not in window.status_label.text()
