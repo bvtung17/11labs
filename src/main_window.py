@@ -320,7 +320,7 @@ class MainWindow(QMainWindow):
         skipped = f" ({len(parts) - len(todo)} câu đã có mp3, bỏ qua)" if len(todo) < len(parts) else ""
         if not self._confirm(
             f"{srt.name}: {len(parts)} câu → mỗi câu một file mp3{skipped}:\n"
-            f"{parts[0].path.name} … {parts[-1].path.name} trong {srt.parent}\n"
+            f"1.mp3 … {parts[-1].path.name} trong thư mục {parts[0].path.parent}\n"
             f"Ngôn ngữ {self.lang_combo.currentData()}, giọng: {self.voice_combo.currentText()}.\n"
             f"Cần khoảng {characters:,} credits; hết credit sẽ tự chuyển sang tài khoản khác trong config.\n\n"
             "Tạo voice?"

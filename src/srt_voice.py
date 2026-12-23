@@ -1,7 +1,7 @@
 """Phụ đề SRT → từng câu để tạo voice trên ElevenLabs (user, 2026-12-23).
 
 Kiểm tra format (khối số thứ tự / thời gian / lời, nhãn [cảm xúc/hành động]); mỗi câu
-một file mp3 đánh số theo câu (``video_001.mp3``) để hậu kỳ.
+một file mp3 đánh số theo câu (``video/1.mp3``) để hậu kỳ.
 """
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def parse_srt(content: str) -> tuple[list[Cue], list[str]]:
 
 
 def plan_parts(srt: Path, limit: int = LIMIT) -> tuple[list[Part], list[str]]:
-    """(một đoạn cho mỗi câu, lỗi). Mp3 nằm cạnh file phụ đề, số câu đệm 0 để sắp đúng thứ tự."""
+    """(một đoạn cho mỗi câu, lỗi). Mp3 nằm trong thư mục mới cạnh file phụ đề: video.srt -> video/1.mp3."""
     try:
         content = srt.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -84,5 +84,5 @@ def plan_parts(srt: Path, limit: int = LIMIT) -> tuple[list[Part], list[str]]:
                for c in cues if len(c.text) > limit]
     if errors:
         return [], errors
-    width = max(3, len(str(len(cues))))
-    return [Part(c.index, c.text, srt.with_name(f"{srt.stem}_{c.index:0{width}d}.mp3")) for c in cues], []
+    folder = srt.with_suffix("")
+    return [Part(c.index, c.text, folder / f"{c.index}.mp3") for c in cues], []

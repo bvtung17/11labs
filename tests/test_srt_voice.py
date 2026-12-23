@@ -60,23 +60,18 @@ def test_errors_name_the_cue():
                       "\"[warmly Nhưng đừng vội trách bản thân. Không ai sinh ra đã hoàn hảo.\""]
 
 
-def test_plan_one_part_per_cue_numbered_like_the_subtitle(tmp_path):
+def test_plan_one_mp3_per_cue_in_a_folder_named_after_the_subtitle(tmp_path):
     srt = tmp_path / "video.srt"
     srt.write_text(GOOD, encoding="utf-8")
     parts, errors = plan_parts(srt)
     assert errors == []
+    folder = tmp_path / "video"  # new folder next to the subtitle, files 1.mp3, 2.mp3, ...
     assert parts == [
-        Part(1, "[whispers] Và điều đáng sợ nhất là...", tmp_path / "video_001.mp3"),
-        Part(2, "[long pause]", tmp_path / "video_002.mp3"),
-        Part(3, "[warmly] Nhưng đừng vội trách bản thân. Không ai sinh ra đã hoàn hảo.", tmp_path / "video_003.mp3"),
+        Part(1, "[whispers] Và điều đáng sợ nhất là...", folder / "1.mp3"),
+        Part(2, "[long pause]", folder / "2.mp3"),
+        Part(3, "[warmly] Nhưng đừng vội trách bản thân. Không ai sinh ra đã hoàn hảo.", folder / "3.mp3"),
     ]
-
-
-def test_plan_numbers_wide_enough_to_sort(tmp_path):
-    srt = tmp_path / "long.srt"
-    srt.write_text("\n\n".join(f"{i}\n00:00:01,000 --> 00:00:02,000\nCâu {i}." for i in range(1, 1201)), encoding="utf-8")
-    parts, errors = plan_parts(srt)
-    assert errors == [] and parts[0].path.name == "long_0001.mp3" and parts[-1].path.name == "long_1200.mp3"
+    assert not folder.exists()  # only checking: the folder is made when voicing starts
 
 
 def test_plan_rejects_a_cue_longer_than_one_generation(tmp_path):

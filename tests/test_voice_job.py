@@ -108,3 +108,11 @@ def test_free_tier_block_stops_the_job(tmp_path):
     result = run(page, todo)
     assert result["status"] == "error" and "Unusual activity" in result["message"]
     assert not todo[0].path.exists()
+
+
+def test_mp3_folder_is_created(tmp_path):
+    page = load()
+    folder = tmp_path / "video"
+    todo = [Part(1, "Một.", folder / "1.mp3")]
+    result = run(page, todo)
+    assert result["status"] == "done" and (folder / "1.mp3").read_bytes() == b"MP3:h1"

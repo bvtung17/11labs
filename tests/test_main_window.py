@@ -383,12 +383,12 @@ def test_subtitle_confirmed_applies_settings_then_starts_job(srt_window):
     window, srt = srt_window
     _pick_language(window, "Vietnamese")
     window.start_srt(srt)
-    assert "2 câu" in window.asked[0] and "video_001.mp3" in window.asked[0]
+    assert "2 câu" in window.asked[0] and str(srt.parent / "video") in window.asked[0]
     assert window.applied == [1] and FakeJob.made == []  # settings first
     window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})  # Auto-select: no voice step
     job = FakeJob.made[0]
     assert job.started and [p.text for p in job.parts] == ["[whispers] Xin chào.", "Hẹn gặp lại."]
-    assert [p.path for p in job.parts] == [srt.with_name("video_001.mp3"), srt.with_name("video_002.mp3")]
+    assert [p.path for p in job.parts] == [srt.parent / "video" / "1.mp3", srt.parent / "video" / "2.mp3"]
     assert window.srt_button.text() == "Dừng tạo voice" and not window.apply_button.isEnabled()
     job.finished.emit("done", "Đã đủ 2 file mp3")
     assert "Đã đủ" in window.status_label.text() and window.srt_button.text() == "Tạo voice từ phụ đề…"
