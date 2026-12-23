@@ -120,3 +120,17 @@ def load_tts(path: Path | None = None) -> dict:
 
 def save_tts(config: dict, path: Path | None = None) -> None:
     _save_state(path, tts=config)
+
+
+def load_voice_cache(language: str, path: Path | None = None) -> dict | None:
+    """Danh sách giọng miễn phí đã đọc cho một ngôn ngữ: {"library": [...], "default": [...]}."""
+    value = _load_state(path).get("voices", {})
+    entry = value.get(language) if isinstance(value, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def save_voice_cache(language: str, voices: dict, path: Path | None = None) -> None:
+    cache = _load_state(path).get("voices", {})
+    cache = cache if isinstance(cache, dict) else {}
+    cache[language] = {"library": list(voices.get("library", [])), "default": list(voices.get("default", []))}
+    _save_state(path, voices=cache)

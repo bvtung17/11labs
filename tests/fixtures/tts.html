@@ -24,7 +24,8 @@ const on = (el, fn) => el.addEventListener('pointerdown', fn);
 <div id="langlist" role="listbox" style="display:none"></div>
 <div id="picker" role="dialog" style="display:none">
   <h2>Select a voice</h2>
-  <button id="langfilter">Select Language</button>
+  <button id="langfilter" aria-haspopup="dialog">Select Language</button>
+  <button id="clearlang" aria-label="Clear languages" style="display:none">×</button>
   <div id="filterlist" style="display:none"><input placeholder="Search languages"></div>
   <div id="ratesSection">
     <button id="rates" aria-expanded="false" data-state="closed"><span>Custom rates</span><span id="ratesValue"></span></button>
@@ -39,7 +40,8 @@ const on = (el, fn) => el.addEventListener('pointerdown', fn);
 <script>
 const LIB = [
   ['Minh Khoi - Natural Storyteller', 'Vietnamese', false], ['Ninh Đôn – Deep & Warm', 'Vietnamese', false],
-  ['Paid Voice - Custom Rate', 'Vietnamese', true], ['Jessica - Playful, Bright, Warm', 'English', false]];
+  ['Paid Voice - Custom Rate', 'Vietnamese', true], ['Jessica - Playful, Bright, Warm', 'English', false],
+  ['Aiko - Calm Narrator', 'Japanese', false]];
 const MINE = ['Roger - Laid-Back, Casual, Resonant', 'Sarah - Mature, Reassuring, Confident'];
 const state = {filter: '', exclude: false, tab: 'explore', search: ''};
 const slider = (name) => document.querySelector(`[role=slider][aria-label=${name}]`);
@@ -52,6 +54,16 @@ for (const name of ['Stability', 'Similarity']) {
     setTimeout(() => s.setAttribute('aria-valuenow', String(next)), 0);  // React re-renders later
   });
 }
+// Measured: with a language filter set, the chip shows its name and a "Clear languages" button appears;
+// the chip then no longer says "Select Language".
+function setFilter(l) {
+  state.filter = l;
+  document.getElementById('langfilter').textContent = l || 'Select Language';
+  document.getElementById('clearlang').style.display = l ? 'inline-block' : 'none';
+  setTimeout(renderRows, 0);
+}
+document.getElementById('clearlang').addEventListener('click', () => { setFilter(''); window.log.push('filter:cleared'); });
+window.presetFilter = (l) => setFilter(l);
 window.makeNarrow = () => { const panel = document.getElementById('panel');
   panel.style.display = 'none'; panel.setAttribute('role', 'dialog'); };
 on(document.getElementById('settingsTab'), () => { document.getElementById('panel').style.display = 'block'; });
@@ -106,8 +118,7 @@ on(document.getElementById('langfilter'), () => {
   box.querySelectorAll('[role=option]').forEach((o) => o.remove());
   for (const l of LANGS.slice(1)) {
     const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = l; o.style.cssText = 'height:16px';
-    on(o, () => { state.filter = l; box.style.display = 'none'; document.getElementById('langfilter').textContent = l;
-      setTimeout(renderRows, 0); window.log.push('filter:' + l); });
+    on(o, () => { setFilter(l); box.style.display = 'none'; window.log.push('filter:' + l); });
     box.appendChild(o);
   }
   box.style.display = 'block';

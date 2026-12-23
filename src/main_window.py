@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 )
 
 from accounts import (
-    CONFIG_PATH, Account, load_accounts, load_last, load_tts, save_accounts, save_last, save_tts,
+    CONFIG_PATH, Account, load_accounts, load_last, load_tts, load_voice_cache, save_accounts, save_last,
+    save_tts, save_voice_cache,
 )
 from accounts_dialog import AccountsDialog
 from browser import BrowserPage, profile_for
@@ -39,6 +40,7 @@ _TTS_PROGRESS = {
     "adjusting-stability": "đang chỉnh Stability", "adjusting-similarity": "đang chỉnh Similarity",
     "effects-opening": "đang kiểm tra Audio effects",
     "picker-opening": "đang mở danh sách giọng", "picker-loading": "đang mở danh sách giọng",
+    "filter-clearing": "đang bỏ lọc ngôn ngữ cũ",
     "filter-opening": "đang lọc giọng theo ngôn ngữ", "filter-language": "đang lọc giọng theo ngôn ngữ",
     "rates-opening": "đang bỏ giọng tính giá riêng", "rates-excluded": "đang bỏ giọng tính giá riêng",
     "search-clearing": "đang xóa ô tìm giọng cũ",
@@ -62,6 +64,7 @@ class MainWindow(QMainWindow):
         self.autofill: LoginAutofill | None = None
         self._runner: StepRunner | None = None
         self._apply_pending = False  # apply TTS settings once the TTS page shows
+        self._voices_pending = False  # read the voice list once the TTS page shows
         self._auto_tts_done = False  # after sign-in, go to TTS once per opened account
 
         self.combo = QComboBox()
@@ -142,15 +145,11 @@ class MainWindow(QMainWindow):
         self.apply_button.clicked.connect(self.apply_tts)
 
     def _reset_voices(self, keep: str = "") -> None:
-        """Chỉ Auto-select (+ giọng đã lưu, nếu có); bật khi đã chọn ngôn ngữ đích."""
-        self.voice_combo.blockSignals(True)
-        self.voice_combo.clear()
-        self.voice_combo.addItem(AUTO_VOICE, "")
-        if keep:
-            self.voice_combo.addItem(keep, keep)
-            self.voice_combo.setCurrentIndex(1)
-        self.voice_combo.blockSignals(False)
-        has_language = self.lang_combo.currentData() is not None
+        """Auto-select + giọng miễn phí đã lưu của ngôn ngữ đích (+ giọng đã chọn); bật khi có ngôn ngữ."""
+        language = self.lang_combo.currentData()
+        cached = load_voice_cache(language) if language else None
+        self._fill_voices(cached or {}, keep)
+        has_language = language is not None
         for widget in (self.voice_combo, self.load_voices_button, self.apply_button):
             widget.setEnabled(has_language)
 
@@ -164,15 +163,24 @@ class MainWindow(QMainWindow):
     def _on_language_changed(self, _index: int) -> None:
         self._reset_voices()
         self._save_tts()
-        if self.lang_combo.currentData() and self.page is not None and is_tts_url(self.page.url()):
-            self.load_voices()
+        language = self.lang_combo.currentData()
+        if language and load_voice_cache(language) is None:
+            self.load_voices()  # opens Text to Speech first if needed
 
     def _on_voices(self, status: str, data: dict) -> None:
         if status != "voices":
             self._tts_failed(status, data)
             return
-        keep = self.voice_combo.currentData() or ""
         library, default = data.get("library", []), data.get("default", [])
+        save_voice_cache(self.lang_combo.currentData(), data)
+        self._fill_voices(data, self.voice_combo.currentData() or "")
+        self._set_status(
+            f"Text to Speech: {len(library)} giọng thư viện miễn phí + {len(default)} giọng mặc định "
+            f"cho {self.lang_combo.currentData()}."
+        )
+
+    def _fill_voices(self, voices: dict, keep: str) -> None:
+        library, default = voices.get("library", []), voices.get("default", [])
         self.voice_combo.blockSignals(True)
         self.voice_combo.clear()
         self.voice_combo.addItem(AUTO_VOICE, "")
@@ -185,10 +193,6 @@ class MainWindow(QMainWindow):
             self.voice_combo.addItem(keep, keep)
         self.voice_combo.setCurrentIndex(max(0, self.voice_combo.findData(keep)))
         self.voice_combo.blockSignals(False)
-        self._set_status(
-            f"Text to Speech: {len(library)} giọng thư viện miễn phí + {len(default)} giọng mặc định "
-            f"cho {self.lang_combo.currentData()}."
-        )
 
     # -- text to speech: page jobs ---------------------------------------------
     def _run(self, script, done: set[str], on_finished) -> None:
@@ -206,14 +210,20 @@ class MainWindow(QMainWindow):
         """True nếu đang ở trang Text to Speech; không thì mở trang đó."""
         if is_tts_url(self.page.url()):
             return True
+        if self._start_url:  # tests: never leave the test page
+            return False
         self._set_status("Text to Speech: đang mở trang…")
         self.page.setUrl(QUrl(TTS_URL))
         return False
 
     def load_voices(self) -> None:
         language = self.lang_combo.currentData()
-        if not language or not self._go_to_tts():
+        if not language:
             return
+        if not self._go_to_tts():
+            self._voices_pending = True
+            return
+        self._voices_pending = False
         self._run(lambda: voice_list_script(language), {"voices"}, self._on_voices)
 
     def apply_tts(self) -> None:
@@ -243,12 +253,20 @@ class MainWindow(QMainWindow):
         if voice:
             self._run(lambda: voice_select_script(voice), {"voice-done"},
                       lambda s, d, base=message: self._on_voice_selected(s, d, base, voice))
+        else:
+            self._load_voices_if_missing()
+
+    def _load_voices_if_missing(self) -> None:
+        language = self.lang_combo.currentData()
+        if language and load_voice_cache(language) is None:
+            self.load_voices()
 
     def _on_voice_selected(self, status: str, data: dict, base: str, voice: str) -> None:
         if status != "voice-done":
             self._tts_failed(status, data, f"không chọn được giọng \"{voice}\"")
             return
         self._set_status(f"{base} Giọng: {voice}.")
+        self._load_voices_if_missing()
 
     def _tts_failed(self, status: str, data: dict, what: str = "không tự hoàn tất được") -> None:
         if status == "left-page":
@@ -316,6 +334,7 @@ class MainWindow(QMainWindow):
         if self._runner is not None:
             self._runner.stop()
         self._apply_pending = False
+        self._voices_pending = False
         self._auto_tts_done = False
         if self.autofill is not None:
             self.autofill.stop()
@@ -350,7 +369,9 @@ class MainWindow(QMainWindow):
             return
         if is_tts_url(url) and self._apply_pending:
             self._apply_pending = False
-            self.apply_tts()
+            self.apply_tts()  # loads the voice list afterwards if it is missing
+        elif is_tts_url(url) and self._voices_pending:
+            self.load_voices()
         elif signed_in and not self._auto_tts_done and self.lang_combo.currentData():
             # After sign-in: open Text to Speech once and apply the saved settings.
             self._auto_tts_done = True

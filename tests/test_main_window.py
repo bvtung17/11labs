@@ -207,3 +207,56 @@ def test_settings_result_ok(config):
     window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
     window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
     assert "Vietnamese" in window.status_label.text() and "⚠" not in window.status_label.text()
+
+
+def _pick_language(window, language):
+    window.lang_combo.setCurrentIndex(window.lang_combo.findData(language))
+
+
+def test_cached_voices_shown_at_start(config):
+    accounts.save_tts({"language": "Vietnamese", "preset": "Phim tài liệu", "voice": ""})
+    accounts.save_voice_cache("Vietnamese", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    window = make(config)
+    assert window.voice_combo.findData("Minh Khoi - Natural Storyteller") > 0
+
+
+def test_language_change_uses_cache_without_loading(config, monkeypatch):
+    accounts.save_voice_cache("Japanese", {"library": ["Aiko - Calm"], "default": []})
+    window = make(config)
+    calls = []
+    monkeypatch.setattr(window, "load_voices", lambda: calls.append(1))
+    _pick_language(window, "Japanese")
+    assert window.voice_combo.findData("Aiko - Calm") > 0 and calls == []
+
+
+def test_language_change_without_cache_loads_voices(config, monkeypatch):
+    window = make(config)
+    calls = []
+    monkeypatch.setattr(window, "load_voices", lambda: calls.append(1))
+    _pick_language(window, "Vietnamese")
+    assert calls == [1]
+
+
+def test_load_voices_off_tts_page_goes_there_then_loads(config, monkeypatch):
+    window = make(config)
+    _pick_language(window, "Vietnamese")
+    went = []
+    monkeypatch.setattr(window, "_go_to_tts", lambda: went.append(1) or False)
+    window.load_voices()
+    assert went == [1] and window._voices_pending
+
+
+def test_voices_loaded_after_apply_when_missing(config, monkeypatch):
+    window = make(config)
+    _pick_language(window, "Vietnamese")
+    calls = []
+    monkeypatch.setattr(window, "load_voices", lambda: calls.append(1))
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
+    assert calls == [1]
+
+
+def test_voice_list_saved_to_cache(config):
+    window = make(config)
+    _pick_language(window, "Vietnamese")
+    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    assert accounts.load_voice_cache("Vietnamese") == {"library": ["Minh Khoi - Natural Storyteller"], "default": []}

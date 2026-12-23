@@ -157,9 +157,15 @@ def voice_list_script(language: str) -> str:
     press(selector());
     return {status: 'picker-opening'};
   }
+  // The picker remembers its language filter: a different one shows its name plus a
+  // "Clear languages" button, and the chip only says "Select Language" once cleared.
   const filter = [...dlg.querySelectorAll('button')].find((b) => vis(b) &&
     (txt(b) === 'Select Language' || txt(b) === language));
-  if (!filter) return {status: 'picker-loading'};
+  if (!filter) {
+    const clear = [...dlg.querySelectorAll('button[aria-label="Clear languages"]')].find(vis);
+    if (clear) { press(clear); return {status: 'filter-clearing'}; }
+    return {status: 'picker-loading'};
+  }
   if (txt(filter) !== language) {
     const option = [...document.querySelectorAll('[role=option], [role=menuitem], [cmdk-item]')]
       .filter(vis).find((o) => txt(o) === language);

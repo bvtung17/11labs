@@ -212,3 +212,12 @@ def test_narrow_window_voice_list_ignores_settings_drawer():
     js(page, "window.makeNarrow(); 1")
     result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
     assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
+
+
+def test_voice_list_switches_remembered_language_filter():
+    # Real app run: the picker still had "Vietnamese" when the target became Japanese.
+    page = load()
+    js(page, "window.presetFilter('Vietnamese'); 1")
+    result = run(page, lambda: voice_list_script("Japanese"), {"voices"})
+    assert result["status"] == "voices"
+    assert result["data"]["library"] == ["Aiko - Calm Narrator"]
