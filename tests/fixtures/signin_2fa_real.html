@@ -1,0 +1,22 @@
+<!doctype html><html><body>
+<script>window.clicks = {google: 0, signin: 0, confirm: 0};</script>
+<!-- ElevenLabs keeps the sign-in form mounted under the 2FA step (2026-12-23 real run) -->
+<form onsubmit="return false" style="position:absolute; left:0; top:0; opacity:0.01">
+  <input name="email" type="email" data-testid="sign-in-email-input">
+  <input name="password" type="password" data-testid="sign-in-password-input">
+  <button type="submit" data-testid="sign-in-submit-button" onclick="window.clicks.signin++">Sign in</button>
+</form>
+<h2>2FA Required</h2>
+<p>Please enter the code from your authenticator app.</p>
+<form onsubmit="return false">
+  <div style="position:relative; width:400px; height:64px">
+    <div>0 0 0 - 0 0 0</div>
+    <!-- input-otp style: one transparent input over the six slots -->
+    <input id="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6"
+           style="position:absolute; inset:0; width:100%; height:100%; color:transparent; background:transparent; border:0"
+           oninput="document.getElementById('confirm').disabled = this.value.length !== 6">
+  </div>
+  <button id="confirm" type="submit" disabled onclick="window.clicks.confirm++">Confirm Code</button>
+</form>
+<a href="#">Disable 2FA with backup code</a>
+</body></html>

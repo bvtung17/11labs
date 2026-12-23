@@ -43,9 +43,20 @@ def js(page: QWebEnginePage, script: str):
     return box.get("r")
 
 
+def total_clicks(page) -> int:
+    return sum(json.loads(js(page, "JSON.stringify(window.clicks || {})")).values())
+
+
 def step(page, email="me@x.com", password="pw", **kwargs) -> str:
+    before = total_clicks(page)
     status = json.loads(js(page, login_script(email, password, **kwargs)))["status"]
-    wait(1100)  # the script clicks after 150 ms; a hidden page clamps timers to ~1 s
+    # The script clicks after 150 ms, but a hidden page clamps timers to ~1 s or more:
+    # wait for the click itself, else a short settle so a stray click would show.
+    deadline = 5000 if status.startswith("submitted") else 1100
+    waited = 0
+    while waited < deadline and not (status.startswith("submitted") and total_clicks(page) > before):
+        wait(100)
+        waited += 100
     return status
 
 
@@ -268,3 +279,17 @@ def test_autofill_passes_fresh_otp_and_blocks_resubmit():
     autofill.allow_submit_again()
     autofill.start()
     assert "const allowOtp = true" in page.scripts[-1]
+
+
+def test_real_2fa_step_with_sign_in_form_still_mounted():
+    page = load("signin_2fa_real.html")
+    assert step(page, otp="123456") == "submitted-otp"
+    assert js(page, "document.getElementById('otp').value") == "123456"
+    assert clicks(page) == {"google": 0, "signin": 0, "confirm": 1}
+    assert fields(page)[1] == ""  # password not typed again
+
+
+def test_real_2fa_step_without_secret_asks_user():
+    page = load("signin_2fa_real.html")
+    assert step(page) == "verification-required"
+    assert clicks(page)["signin"] == 0

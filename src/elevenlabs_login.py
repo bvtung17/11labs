@@ -35,7 +35,8 @@ _FINAL = {
 _PROGRESS = {
     "submitted-password": "đã gửi email và mật khẩu",
     "waiting-password": "đang chờ ElevenLabs trả lời",
-    "submitted-otp": "đã điền mã 2FA",
+    "filled-otp": "đã điền mã 2FA, chờ nút xác nhận",
+    "submitted-otp": "đã gửi mã 2FA",
     "waiting-otp": "đang chờ ElevenLabs xác nhận mã 2FA",
 }
 
@@ -111,32 +112,33 @@ def login_script(
       }};
       const emailField = firstVisible('input[data-testid="sign-in-email-input"]');
       const passField = firstVisible('input[data-testid="sign-in-password-input"]');
-      // 2FA step after the password (user, 2026-12-23: authenticator code). DOM not
-      // measured yet: one code box or one box per digit, found generically.
-      if (!passField) {{
-        const boxes = Array.from(document.querySelectorAll('input[maxlength="1"]')).filter(visible);
-        const single = boxes.length >= 4 ? null : firstVisible(
-          'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="code" i], '
-          + 'input[maxlength="6"]');
-        const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
-        const isOtpStep = boxes.length >= 4 || single ||
-          /authenticator|two-factor|2fa|verification code|mã xác (?:thực|minh)/.test(bodyText);
-        if (isOtpStep) {{
-          if (!otp || (boxes.length < 4 && !single)) return {{status: 'verification-required'}};
-          if (!allowOtp || window.__elevenOtpSubmitted) return {{status: 'waiting-otp'}};
-          if (boxes.length >= 4) boxes.forEach((box, i) => setValue(box, otp[i] || ''));
-          else setValue(single, otp);
-          const field = boxes[0] || single;
-          const labels = /^(verify|continue|submit|confirm|sign in|log in|next|xác minh|xác nhận|tiếp tục|đăng nhập)$/;
-          const text = (b) => (b.innerText || b.textContent || '').trim().toLowerCase();
-          const buttons = Array.from(document.querySelectorAll('button')).filter((b) =>
-            visible(b) && !b.disabled && !/google|apple|back|quay lại/.test(text(b)));
-          const button = buttons.find((b) => labels.test(text(b))) ||
-            buttons.find((b) => field.form && b.form === field.form && b.type === 'submit');
-          window.__elevenOtpSubmitted = true;
-          if (button) setTimeout(() => button.click(), 150);  // none: the form may auto-submit
-          return {{status: 'submitted-otp'}};
-        }}
+      // 2FA step after the password: same URL, and the sign-in form stays mounted
+      // underneath (real run 2026-12-23), so detect it by its own code field.
+      // Code field: one input-otp style box (6 slots drawn over it) or one box per digit.
+      const boxes = Array.from(document.querySelectorAll('input[maxlength="1"]')).filter(visible);
+      const single = boxes.length >= 4 ? null : firstVisible(
+        'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="code" i], '
+        + 'input[maxlength="6"]:not([data-testid])');
+      const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
+      const otpWords = /authenticator|two-factor|2fa|verification code|mã xác (?:thực|minh)/;
+      if (boxes.length >= 4 || single || (!passField && otpWords.test(bodyText))) {{
+        if (!otp || (boxes.length < 4 && !single)) return {{status: 'verification-required'}};
+        if (!allowOtp || window.__elevenOtpSubmitted) return {{status: 'waiting-otp'}};
+        if (boxes.length >= 4) boxes.forEach((box, i) => setValue(box, otp[i] || ''));
+        else setValue(single, otp);
+        const field = boxes[0] || single;
+        const labels = /^(?:(?:verify|confirm|submit|continue|next)(?: code)?|sign in|log in|xác minh|xác nhận|tiếp tục|đăng nhập)$/;
+        const text = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        const buttons = Array.from(document.querySelectorAll('button')).filter((b) =>
+          visible(b) && b.dataset.testid !== 'sign-in-submit-button' &&
+          !/google|apple|back|quay lại/.test(text(b)));
+        const button = buttons.find((b) => labels.test(text(b))) ||
+          buttons.find((b) => field.form && b.form === field.form && b.type === 'submit');
+        // Still disabled: React has not taken the code yet; fill again next step.
+        if (button && button.disabled) return {{status: 'filled-otp'}};
+        window.__elevenOtpSubmitted = true;
+        if (button) setTimeout(() => button.click(), 150);  // none: the form may auto-submit
+        return {{status: 'submitted-otp'}};
       }}
       if (!emailField && !passField) return {{status: 'no-form'}};
       if (!email) return {{status: 'missing-username'}};
