@@ -1,6 +1,8 @@
 """Profile trình duyệt theo tài khoản + trang có popup (port từ Cinemax Studio)."""
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -19,6 +21,8 @@ def profile_for(account_id: str, parent: QObject) -> QWebEngineProfile:
         profile.setPersistentStoragePath(str(root / "storage"))
         profile.setCachePath(str(root / "cache"))
         profile.setPersistentCookiesPolicy(QWebEngineProfile.ForcePersistentCookies)
+        # Google refuses OAuth in "embedded" browsers: look like plain Chrome.
+        profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
         _profiles[account_id] = profile
     return profile
 

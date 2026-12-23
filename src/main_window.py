@@ -42,6 +42,10 @@ class MainWindow(QMainWindow):
         self.reload_config_button = QPushButton("Nạp lại config")
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
+        # Config problems stay put: the autofill status must not overwrite them.
+        self.config_label = QLabel()
+        self.config_label.setWordWrap(True)
+        self.config_label.setStyleSheet("color: #b45309;")
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Tài khoản:"))
         bar.addWidget(self.combo)
@@ -54,11 +58,12 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(central)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(bar)
+        layout.addWidget(self.config_label)
         layout.addWidget(self.view, 1)
         self.setCentralWidget(central)
 
         self.combo.currentIndexChanged.connect(self._on_combo)
-        self.login_button.clicked.connect(lambda: self.page.setUrl(QUrl(SIGNIN_URL)))
+        self.login_button.clicked.connect(self._login)
         self.reload_page_button.clicked.connect(self.view.reload)
         self.reload_config_button.clicked.connect(self.reload_config)
         self.reload_config(initial=True)
@@ -78,9 +83,12 @@ class MainWindow(QMainWindow):
         if target != self._current_id:
             self._open(target)  # same account: credentials() reads the reloaded list
         if problems:
-            self._set_status(" ".join(problems))
+            self.config_label.setText(" ".join(problems))
         elif not ids:
-            self._set_status("Chưa có tài khoản trong config/accounts.json.")
+            self.config_label.setText("Chưa có tài khoản trong config/accounts.json.")
+        else:
+            self.config_label.clear()
+        self.config_label.setVisible(bool(self.config_label.text()))
 
     def _account(self, account_id: str) -> Account | None:
         return next((a for a in self.accounts if a.account_id == account_id), None)
@@ -94,28 +102,35 @@ class MainWindow(QMainWindow):
             self._open(self.accounts[index].account_id)
 
     # -- page ---------------------------------------------------------------
+    def _login(self) -> None:
+        if self.autofill is not None:
+            self.autofill.allow_submit_again()
+        self.page.setUrl(QUrl(SIGNIN_URL))
+
     def _open(self, account_id: str) -> None:
         if self.autofill is not None:
             self.autofill.stop()
             self.autofill.deleteLater()
+            self.autofill = None
         old_page = self.page
         self._current_id = account_id
         self.page = BrowserPage(profile_for(account_id, QApplication.instance()), self.view)
         self.view.setPage(self.page)
         if old_page is not None:
             old_page.deleteLater()
-        self.autofill = LoginAutofill(
-            self.page, lambda current=account_id: self._credentials(current), self
-        )
-        self.autofill.status_changed.connect(self._set_status)
         self.page.loadFinished.connect(self._on_loaded)
-        if account_id != MANUAL_PROFILE:
+        if account_id != MANUAL_PROFILE:  # manual: nothing to fill, sign in by hand
+            self.autofill = LoginAutofill(
+                self.page, lambda current=account_id: self._credentials(current), self
+            )
+            self.autofill.status_changed.connect(self._set_status)
             save_last(account_id)
             self._set_status(f"Đang mở ElevenLabs cho {self._credentials(account_id)[0]}…")
         self.page.setUrl(QUrl(self._start_url or (APP_URL if account_id != MANUAL_PROFILE else SIGNIN_URL)))
 
     def _on_loaded(self, ok: bool) -> None:
-        if ok and is_signed_in_url(self.page.url()) and self.autofill.state != STATUS_SIGNED_IN:
+        signed_in_by_autofill = self.autofill is not None and self.autofill.state == STATUS_SIGNED_IN
+        if ok and is_signed_in_url(self.page.url()) and not signed_in_by_autofill:
             self._set_status("Đã đăng nhập (phiên đã lưu).")
 
     def _set_status(self, message: str) -> None:

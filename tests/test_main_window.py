@@ -60,7 +60,7 @@ def test_config_problem_shown(tmp_path, monkeypatch):
     bad.write_text("{oops", encoding="utf-8")
     window = make(bad)
     assert window.combo.count() == 0
-    assert "không đọc được" in window.status_label.text()
+    assert "không đọc được" in window.config_label.text()
 
 
 def test_reload_config_keeps_selection(config):
@@ -84,4 +84,27 @@ def test_partial_config_problem_stays_visible(tmp_path, monkeypatch):
     ]}), encoding="utf-8")
     window = make(path)
     assert window.combo.count() == 1
-    assert "ONE@x.com" in window.status_label.text()
+    assert "ONE@x.com" in window.config_label.text()
+
+
+def test_config_problem_survives_autofill_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "APP_DIR", tmp_path / "appdata")
+    monkeypatch.setattr(browser, "_profiles", {})
+    path = tmp_path / "accounts.json"
+    path.write_text(json.dumps({"accounts": [
+        {"email": "one@x.com", "password": "p"}, {"email": "ONE@x.com", "password": "q"},
+    ]}), encoding="utf-8")
+    window = make(path)
+    window.autofill.status_changed.emit("Đăng nhập ElevenLabs: đã gửi email và mật khẩu…")
+    assert "ONE@x.com" in window.config_label.text()
+    assert "đã gửi" in window.status_label.text()
+
+
+def test_manual_profile_has_no_autofill(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "APP_DIR", tmp_path / "appdata")
+    monkeypatch.setattr(browser, "_profiles", {})
+    bad = tmp_path / "accounts.json"
+    bad.write_text("{oops", encoding="utf-8")
+    window = make(bad)
+    assert window.autofill is None
+    assert "không đọc được" in window.config_label.text()

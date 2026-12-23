@@ -164,3 +164,52 @@ def test_restarts_on_spa_redirect_to_signin():
     page.urlChanged.emit(page._url)
     wait(50)
     assert len(page.callbacks) == 1 and autofill.state == "authenticated"
+
+
+def test_script_refuses_other_origin():
+    page = load("signin.html", "https://evil.example/app/sign-in")
+    assert step(page) == "no-form"
+    assert fields(page) == ["", "", "", ""]
+
+
+def test_no_injection_after_leaving_signin():
+    page = FakePage(answer="no-form")
+    autofill = LoginAutofill(page, lambda: ("a@b.c", "pw"), retry_ms=0, max_attempts=5)
+    autofill.start()
+    page._url = QUrl("https://evil.example/login")
+    wait(100)
+    assert len(page.callbacks) == 1
+
+
+def test_signed_in_url_ends_loop_without_injection():
+    page = FakePage(answer="no-form")
+    autofill = LoginAutofill(page, lambda: ("a@b.c", "pw"), retry_ms=0, max_attempts=5)
+    autofill.start()
+    page._url = QUrl("https://elevenlabs.io/app/home")
+    wait(100)
+    assert len(page.callbacks) == 1 and autofill.state == "authenticated"
+
+
+def test_no_resubmit_after_reload():
+    page = FakePage(answer="submitted-password")
+    page.scripts = []
+    original = page.runJavaScript
+    page.runJavaScript = lambda s, w, cb: (page.scripts.append(s), original(s, w, cb))
+    autofill = LoginAutofill(page, lambda: ("a@b.c", "pw"), retry_ms=10_000)
+    autofill.start()
+    wait(50)
+    page.loadFinished.emit(True)  # ElevenLabs reloaded after a failed login
+    wait(50)
+    assert "const allowSubmit = true" in page.scripts[0]
+    assert "const allowSubmit = false" in page.scripts[-1]
+    autofill.allow_submit_again()
+    autofill.start()
+    assert "const allowSubmit = true" in page.scripts[-1]
+
+
+def test_disallowed_submit_does_not_click():
+    page = load("signin.html")
+    status = json.loads(js(page, login_script("me@x.com", "pw", allow_submit=False)))["status"]
+    wait(1100)
+    assert status == "waiting-password"
+    assert clicks(page)["signin"] == 0

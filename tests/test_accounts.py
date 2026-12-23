@@ -81,3 +81,15 @@ def test_profile_dirs_isolated(tmp_path, monkeypatch):
     assert a is browser.profile_for("aaa", app)
     assert a.persistentStoragePath() != b.persistentStoragePath()
     assert Path(a.persistentStoragePath()).is_relative_to(tmp_path / "profiles" / "aaa")
+
+
+def test_user_agent_hides_qtwebengine(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(accounts, "APP_DIR", tmp_path)
+    import browser
+
+    monkeypatch.setattr(browser, "_profiles", {})
+    agent = browser.profile_for("ua", app).httpUserAgent()
+    assert "QtWebEngine" not in agent and "Chrome/" in agent

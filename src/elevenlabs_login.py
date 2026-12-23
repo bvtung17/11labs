@@ -53,12 +53,19 @@ def is_signed_in_url(url: QUrl) -> bool:
     )
 
 
-def login_script(email: str, password: str) -> str:
-    """Một bước đăng nhập; trang trả JSON {"status": ...}."""
+def login_script(email: str, password: str, *, allow_submit: bool = True) -> str:
+    """Một bước đăng nhập; trang trả JSON {"status": ...}.
+
+    ``allow_submit=False``: đã gửi một lần trong lượt này (trang có thể đã tải
+    lại sau khi sai mật khẩu) → không điền, không bấm nữa.
+    """
     return f"""
     JSON.stringify((() => {{
+      // Never hand the password to another site (redirect / navigation race).
+      if (location.hostname !== {json.dumps(HOST)}) return {{status: 'no-form'}};
       const email = {json.dumps(email)};
       const password = {json.dumps(password)};
+      const allowSubmit = {json.dumps(allow_submit)};
       const path = location.pathname.replace(/\\/+$/, '');
       const authPaths = {json.dumps(list(AUTH_PATHS))};
       if (location.hostname === {json.dumps(HOST)} && (path === '/app' || path.startsWith('/app/'))
@@ -94,7 +101,7 @@ def login_script(email: str, password: str) -> str:
       if (!password) return {{status: 'missing-password'}};
       // Marker on window, not the button: a re-render after a wrong password
       // must not submit again (each wrong try risks a captcha or lockout).
-      if (window.__elevenAutoSubmitted) return {{status: 'waiting-password'}};
+      if (!allowSubmit || window.__elevenAutoSubmitted) return {{status: 'waiting-password'}};
       // Never pick by type=submit: Google/Apple buttons are submit buttons too.
       const button = firstVisible('button[data-testid="sign-in-submit-button"]');
       if (!button) return {{status: 'no-form'}};
@@ -130,6 +137,7 @@ class LoginAutofill(QObject):
         self._generation = 0
         self._attempts = 0
         self._last_status = ""
+        self._submitted = False
         self.state = ""
         page.loadFinished.connect(lambda ok: ok and self.start())
         # /app redirects to sign-in client-side: no loadFinished for that.
@@ -153,14 +161,25 @@ class LoginAutofill(QObject):
     def stop(self) -> None:
         self._generation += 1
 
+    def allow_submit_again(self) -> None:
+        """Người dùng bấm Đăng nhập: cho gửi thêm đúng một lần."""
+        self._submitted = False
+
     def _step(self, generation: int) -> None:
         if generation != self._generation:
+            return
+        url = self._url()
+        if is_signed_in_url(url):
+            self._on_result(generation, json.dumps({"status": STATUS_SIGNED_IN}))
+            return
+        if not is_signin_url(url):  # left the form: inject nothing; urlChanged restarts
+            self._generation += 1
             return
         email, password = self._credentials()
         self._attempts += 1
         try:
             self._page.runJavaScript(
-                login_script(email, password),
+                login_script(email, password, allow_submit=not self._submitted),
                 0,
                 lambda result, current=generation: self._on_result(current, result),
             )
@@ -174,6 +193,8 @@ class LoginAutofill(QObject):
             status = str(json.loads(result).get("status") or "")
         except (TypeError, ValueError, AttributeError):
             status = ""
+        if status == "submitted-password":
+            self._submitted = True
         if status in _FINAL:
             self.state = status
             if status != self._last_status:
