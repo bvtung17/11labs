@@ -42,32 +42,37 @@ def _tags_ok(text: str) -> bool:
 
 
 def parse_srt(content: str) -> tuple[list[Cue], list[str]]:
-    """(các câu, lỗi). Câu nhiều dòng gộp thành một dòng; có lỗi thì không nên tạo voice."""
+    """(các câu, lỗi). Hai kiểu: SRT chuẩn (số thứ tự + thời gian, câu nhiều dòng gộp làm một)
+    hoặc văn bản thường (mỗi dòng một câu). Câu đánh số theo thứ tự trong file, không theo số ghi sẵn."""
     blocks = [b for b in re.split(r"\n\s*\n", content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip())
               if b.strip()]
     if not blocks:
         return [], ["File phụ đề trống."]
     cues: list[Cue] = []
     errors: list[str] = []
-    for number, block in enumerate(blocks, 1):
+    for block in blocks:
         lines = [line.strip() for line in block.split("\n")]
-        label = f"Câu {number}"
-        if not lines[0].isdigit() or int(lines[0]) != number:
-            errors.append(f"{label}: số thứ tự phải là {number}, đang là \"{lines[0]}\".")
-            continue
-        timing = _TIMING.match(lines[1]) if len(lines) > 1 else None
-        if not timing:
-            errors.append(f"{label}: dòng thời gian sai, cần dạng 00:00:01,000 --> 00:00:03,000.")
-            continue
-        if _ms(*timing.groups()[4:]) < _ms(*timing.groups()[:4]):
-            errors.append(f"{label}: thời gian kết thúc trước thời gian bắt đầu.")
-        text = " ".join(_FORMATTING.sub("", line).strip() for line in lines[2:])
-        text = re.sub(r"\s+", " ", text).strip()
-        if not text:
-            errors.append(f"{label}: không có lời.")
-        elif not _tags_ok(text):
-            errors.append(f"{label}: nhãn cảm xúc/hành động hỏng (thiếu [ hoặc ], hoặc nhãn rỗng/lồng nhau): \"{text}\"")
-        cues.append(Cue(number, text))
+        label = f"Câu {len(cues) + 1}"
+        if lines[0].isdigit() and len(lines) > 1:
+            lines = lines[1:]  # SRT number: only the order counts
+            if not _TIMING.match(lines[0]):
+                errors.append(f"{label}: dòng thời gian sai, cần dạng 00:00:01,000 --> 00:00:03,000.")
+                continue
+        timing = _TIMING.match(lines[0])
+        if timing:
+            if _ms(*timing.groups()[4:]) < _ms(*timing.groups()[:4]):
+                errors.append(f"{label}: thời gian kết thúc trước thời gian bắt đầu.")
+            texts = [" ".join(lines[1:])]  # SRT cue: wrapped lines are one sentence
+        else:
+            texts = lines  # plain text: one sentence per line
+        for text in texts:
+            text = re.sub(r"\s+", " ", _FORMATTING.sub("", text)).strip()
+            label = f"Câu {len(cues) + 1}"
+            if not text:
+                errors.append(f"{label}: không có lời.")
+            elif not _tags_ok(text):
+                errors.append(f"{label}: nhãn cảm xúc/hành động hỏng (thiếu [ hoặc ], hoặc nhãn rỗng/lồng nhau): \"{text}\"")
+            cues.append(Cue(len(cues) + 1, text))
     return cues, errors
 
 

@@ -42,8 +42,6 @@ def test_parse_accepts_bom_crlf_and_formatting_tags():
     ("1\n00:00:01,000 00:00:02,000\nXin chào\n", "thời gian"),
     ("1\n00:00:03,000 --> 00:00:02,000\nXin chào\n", "kết thúc trước"),
     ("1\n00:00:01,000 --> 00:00:02,000\n\n", "không có lời"),
-    ("x\n00:00:01,000 --> 00:00:02,000\nXin chào\n", "số thứ tự"),
-    ("1\n00:00:01,000 --> 00:00:02,000\nA\n\n3\n00:00:03,000 --> 00:00:04,000\nB\n", "số thứ tự"),
     ("1\n00:00:01,000 --> 00:00:02,000\n[whispers Xin chào\n", "nhãn"),
     ("1\n00:00:01,000 --> 00:00:02,000\nXin chào] bạn\n", "nhãn"),
     ("1\n00:00:01,000 --> 00:00:02,000\n[] Xin chào\n", "nhãn"),
@@ -52,6 +50,34 @@ def test_parse_accepts_bom_crlf_and_formatting_tags():
 def test_parse_reports_format_errors(text, fragment):
     cues, errors = parse_srt(text)
     assert errors and any(fragment in e for e in errors), errors
+
+
+# The user's file (2026-12-23): one sentence per line, blank lines between, no numbers or timings.
+PLAIN = ("[curious] Có bao giờ bạn tự hỏi...\r\n\r\n[thoughtful] Mỗi sáng thức dậy.\r\n\r\n"
+         "[short pause]\r\n\r\nĐôi khi, vấn đề không nằm ở việc bạn chưa đủ cố gắng.")
+
+
+def test_parse_plain_lines_numbered_by_order():
+    cues, errors = parse_srt(PLAIN)
+    assert errors == []
+    assert [(c.index, c.text) for c in cues] == [
+        (1, "[curious] Có bao giờ bạn tự hỏi..."), (2, "[thoughtful] Mỗi sáng thức dậy."),
+        (3, "[short pause]"), (4, "Đôi khi, vấn đề không nằm ở việc bạn chưa đủ cố gắng.")]
+
+
+def test_parse_plain_lines_without_blank_lines_are_separate_cues():
+    cues, errors = parse_srt("[sighs] Một.\nHai.\n\nBa.\n")
+    assert errors == [] and [(c.index, c.text) for c in cues] == [(1, "[sighs] Một."), (2, "Hai."), (3, "Ba.")]
+
+
+def test_srt_numbers_are_not_checked_only_the_order_counts():
+    cues, errors = parse_srt("5\n00:00:01,000 --> 00:00:02,000\nA\n\n9\n00:00:03,000 --> 00:00:04,000\nB\n")
+    assert errors == [] and [(c.index, c.text) for c in cues] == [(1, "A"), (2, "B")]
+
+
+def test_plain_line_with_a_broken_tag_is_named_by_its_order():
+    _, errors = parse_srt(PLAIN.replace("[short pause]", "[short pause"))
+    assert errors and errors[0].startswith("Câu 3: nhãn")
 
 
 def test_errors_name_the_cue():
