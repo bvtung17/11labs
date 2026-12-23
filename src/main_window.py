@@ -1,0 +1,122 @@
+"""Cửa sổ chính: trang ElevenLabs nhúng + chọn tài khoản từ config/accounts.json."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from accounts import CONFIG_PATH, Account, load_accounts, load_last, save_last
+from browser import BrowserPage, profile_for
+from elevenlabs_login import APP_URL, SIGNIN_URL, STATUS_SIGNED_IN, LoginAutofill, is_signed_in_url
+
+MANUAL_PROFILE = "manual"  # no account in config: sign in by hand on this profile
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, config_path: Path = CONFIG_PATH, *, start_url: str | None = None) -> None:
+        super().__init__()
+        self.setWindowTitle("ElevenLabs")
+        self.resize(1280, 860)
+        self._config_path = config_path
+        self._start_url = start_url
+        self.accounts: list[Account] = []
+        self._current_id = ""
+        self.page: BrowserPage | None = None
+        self.autofill: LoginAutofill | None = None
+
+        self.combo = QComboBox()
+        self.combo.setMinimumWidth(260)
+        self.login_button = QPushButton("Đăng nhập")
+        self.reload_page_button = QPushButton("Tải lại trang")
+        self.reload_config_button = QPushButton("Nạp lại config")
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("Tài khoản:"))
+        bar.addWidget(self.combo)
+        bar.addWidget(self.login_button)
+        bar.addWidget(self.reload_page_button)
+        bar.addWidget(self.reload_config_button)
+        bar.addWidget(self.status_label, 1)
+        self.view = QWebEngineView()
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.addLayout(bar)
+        layout.addWidget(self.view, 1)
+        self.setCentralWidget(central)
+
+        self.combo.currentIndexChanged.connect(self._on_combo)
+        self.login_button.clicked.connect(lambda: self.page.setUrl(QUrl(SIGNIN_URL)))
+        self.reload_page_button.clicked.connect(self.view.reload)
+        self.reload_config_button.clicked.connect(self.reload_config)
+        self.reload_config(initial=True)
+
+    # -- accounts -----------------------------------------------------------
+    def reload_config(self, initial: bool = False) -> None:
+        keep = self._current_id if not initial else load_last()
+        self.accounts, problems = load_accounts(self._config_path)
+        ids = [account.account_id for account in self.accounts]
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItems([account.email for account in self.accounts])
+        index = ids.index(keep) if keep in ids else 0
+        self.combo.setCurrentIndex(index if ids else -1)
+        self.combo.blockSignals(False)
+        target = ids[index] if ids else MANUAL_PROFILE
+        if target != self._current_id:
+            self._open(target)  # same account: credentials() reads the reloaded list
+        if problems:
+            self._set_status(" ".join(problems))
+        elif not ids:
+            self._set_status("Chưa có tài khoản trong config/accounts.json.")
+
+    def _account(self, account_id: str) -> Account | None:
+        return next((a for a in self.accounts if a.account_id == account_id), None)
+
+    def _credentials(self, account_id: str) -> tuple[str, str]:
+        account = self._account(account_id)
+        return (account.email, account.password) if account else ("", "")
+
+    def _on_combo(self, index: int) -> None:
+        if 0 <= index < len(self.accounts):
+            self._open(self.accounts[index].account_id)
+
+    # -- page ---------------------------------------------------------------
+    def _open(self, account_id: str) -> None:
+        if self.autofill is not None:
+            self.autofill.stop()
+            self.autofill.deleteLater()
+        old_page = self.page
+        self._current_id = account_id
+        self.page = BrowserPage(profile_for(account_id, QApplication.instance()), self.view)
+        self.view.setPage(self.page)
+        if old_page is not None:
+            old_page.deleteLater()
+        self.autofill = LoginAutofill(
+            self.page, lambda current=account_id: self._credentials(current), self
+        )
+        self.autofill.status_changed.connect(self._set_status)
+        self.page.loadFinished.connect(self._on_loaded)
+        if account_id != MANUAL_PROFILE:
+            save_last(account_id)
+            self._set_status(f"Đang mở ElevenLabs cho {self._credentials(account_id)[0]}…")
+        self.page.setUrl(QUrl(self._start_url or (APP_URL if account_id != MANUAL_PROFILE else SIGNIN_URL)))
+
+    def _on_loaded(self, ok: bool) -> None:
+        if ok and is_signed_in_url(self.page.url()) and self.autofill.state != STATUS_SIGNED_IN:
+            self._set_status("Đã đăng nhập (phiên đã lưu).")
+
+    def _set_status(self, message: str) -> None:
+        self.status_label.setText(message)
