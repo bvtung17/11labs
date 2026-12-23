@@ -23,7 +23,10 @@ STATUS_SIGNED_IN = "authenticated"
 STATUS_VERIFICATION = "verification-required"
 _FINAL = {
     STATUS_SIGNED_IN: "đã đăng nhập.",
-    STATUS_VERIFICATION: "nhập mã xác thực (authenticator) hoặc giải captcha ngay trên trang.",
+    STATUS_VERIFICATION: (
+        "nhập mã xác thực (authenticator) hoặc giải captcha ngay trên trang "
+        "(thêm secret 2FA trong Config để app tự điền mã)."
+    ),
     "missing-username": "tài khoản này chưa có email trong config.",
     "missing-password": (
         "config để trống mật khẩu: đăng nhập tay (Google/Apple/SSO) trên trang."
@@ -32,6 +35,8 @@ _FINAL = {
 _PROGRESS = {
     "submitted-password": "đã gửi email và mật khẩu",
     "waiting-password": "đang chờ ElevenLabs trả lời",
+    "submitted-otp": "đã điền mã 2FA",
+    "waiting-otp": "đang chờ ElevenLabs xác nhận mã 2FA",
 }
 
 
@@ -53,11 +58,19 @@ def is_signed_in_url(url: QUrl) -> bool:
     )
 
 
-def login_script(email: str, password: str, *, allow_submit: bool = True) -> str:
+def login_script(
+    email: str,
+    password: str,
+    *,
+    otp: str = "",
+    allow_submit: bool = True,
+    allow_otp: bool = True,
+) -> str:
     """Một bước đăng nhập; trang trả JSON {"status": ...}.
 
-    ``allow_submit=False``: đã gửi một lần trong lượt này (trang có thể đã tải
-    lại sau khi sai mật khẩu) → không điền, không bấm nữa.
+    ``allow_submit`` / ``allow_otp`` = False: đã gửi mật khẩu / mã 2FA một lần
+    trong lượt này (trang có thể đã tải lại sau khi sai) → không điền, không bấm nữa.
+    ``otp``: mã 6 số tính lúc chạy bước này; trống → để người dùng tự nhập.
     """
     return f"""
     JSON.stringify((() => {{
@@ -66,6 +79,8 @@ def login_script(email: str, password: str, *, allow_submit: bool = True) -> str
       const email = {json.dumps(email)};
       const password = {json.dumps(password)};
       const allowSubmit = {json.dumps(allow_submit)};
+      const otp = {json.dumps(otp)};
+      const allowOtp = {json.dumps(allow_otp)};
       const path = location.pathname.replace(/\\/+$/, '');
       const authPaths = {json.dumps(list(AUTH_PATHS))};
       if (location.hostname === {json.dumps(HOST)} && (path === '/app' || path.startsWith('/app/'))
@@ -97,11 +112,31 @@ def login_script(email: str, password: str, *, allow_submit: bool = True) -> str
       const emailField = firstVisible('input[data-testid="sign-in-email-input"]');
       const passField = firstVisible('input[data-testid="sign-in-password-input"]');
       // 2FA step after the password (user, 2026-12-23: authenticator code). DOM not
-      // measured: generic one-time-code input or wording. The user types the code.
-      const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
-      if (!passField && (firstVisible('input[autocomplete="one-time-code"]') ||
-          /authenticator|two-factor|2fa|verification code|mã xác (?:thực|minh)/.test(bodyText))) {{
-        return {{status: 'verification-required'}};
+      // measured yet: one code box or one box per digit, found generically.
+      if (!passField) {{
+        const boxes = Array.from(document.querySelectorAll('input[maxlength="1"]')).filter(visible);
+        const single = boxes.length >= 4 ? null : firstVisible(
+          'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="code" i], '
+          + 'input[maxlength="6"]');
+        const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
+        const isOtpStep = boxes.length >= 4 || single ||
+          /authenticator|two-factor|2fa|verification code|mã xác (?:thực|minh)/.test(bodyText);
+        if (isOtpStep) {{
+          if (!otp || (boxes.length < 4 && !single)) return {{status: 'verification-required'}};
+          if (!allowOtp || window.__elevenOtpSubmitted) return {{status: 'waiting-otp'}};
+          if (boxes.length >= 4) boxes.forEach((box, i) => setValue(box, otp[i] || ''));
+          else setValue(single, otp);
+          const field = boxes[0] || single;
+          const labels = /^(verify|continue|submit|confirm|sign in|log in|next|xác minh|xác nhận|tiếp tục|đăng nhập)$/;
+          const text = (b) => (b.innerText || b.textContent || '').trim().toLowerCase();
+          const buttons = Array.from(document.querySelectorAll('button')).filter((b) =>
+            visible(b) && !b.disabled && !/google|apple|back|quay lại/.test(text(b)));
+          const button = buttons.find((b) => labels.test(text(b))) ||
+            buttons.find((b) => field.form && b.form === field.form && b.type === 'submit');
+          window.__elevenOtpSubmitted = true;
+          if (button) setTimeout(() => button.click(), 150);  // none: the form may auto-submit
+          return {{status: 'submitted-otp'}};
+        }}
       }}
       if (!emailField && !passField) return {{status: 'no-form'}};
       if (!email) return {{status: 'missing-username'}};
@@ -133,6 +168,7 @@ class LoginAutofill(QObject):
         credentials: Callable[[], tuple[str, str]],
         parent: QObject | None = None,
         *,
+        otp: Callable[[], str] = lambda: "",
         retry_ms: int = LOGIN_RETRY_MS,
         max_attempts: int = LOGIN_MAX_ATTEMPTS,
     ) -> None:
@@ -145,6 +181,8 @@ class LoginAutofill(QObject):
         self._attempts = 0
         self._last_status = ""
         self._submitted = False
+        self._otp_submitted = False
+        self._otp = otp
         self.state = ""
         page.loadFinished.connect(lambda ok: ok and self.start())
         # /app redirects to sign-in client-side: no loadFinished for that.
@@ -169,8 +207,9 @@ class LoginAutofill(QObject):
         self._generation += 1
 
     def allow_submit_again(self) -> None:
-        """Người dùng bấm Đăng nhập: cho gửi thêm đúng một lần."""
+        """Người dùng bấm Đăng nhập: cho gửi mật khẩu / mã 2FA thêm đúng một lần."""
         self._submitted = False
+        self._otp_submitted = False
 
     def _step(self, generation: int) -> None:
         if generation != self._generation:
@@ -186,7 +225,15 @@ class LoginAutofill(QObject):
         self._attempts += 1
         try:
             self._page.runJavaScript(
-                login_script(email, password, allow_submit=not self._submitted),
+                login_script(
+                    email,
+                    password,
+                    # shortcut: code taken at step time; near the end of its 30 s window it
+                    # may expire in flight (then 'failed'; press Đăng nhập for a fresh one).
+                    otp=self._otp(),
+                    allow_submit=not self._submitted,
+                    allow_otp=not self._otp_submitted,
+                ),
                 0,
                 lambda result, current=generation: self._on_result(current, result),
             )
@@ -202,6 +249,8 @@ class LoginAutofill(QObject):
             status = ""
         if status == "submitted-password":
             self._submitted = True
+        if status == "submitted-otp":
+            self._otp_submitted = True
         if status in _FINAL:
             self.state = status
             if status != self._last_status:
@@ -215,7 +264,7 @@ class LoginAutofill(QObject):
         if self._attempts >= self._max_attempts:
             self.state = "failed"
             self.status_changed.emit(
-                "Đăng nhập ElevenLabs: không tự hoàn tất được (sai mật khẩu?); "
+                "Đăng nhập ElevenLabs: không tự hoàn tất được (sai mật khẩu / mã 2FA?); "
                 "hãy kiểm tra và đăng nhập trực tiếp trên trang."
             )
             self._generation += 1

@@ -1,6 +1,7 @@
 """Danh sách tài khoản ElevenLabs nạp từ config/accounts.json (user, 2026-12-23).
 
-Dạng file: {"accounts": [{"email": "...", "password": "..."}]}. Mã tài khoản lấy
+Dạng file: {"accounts": [{"email": "...", "password": "...", "totp_secret": "..."}]}
+(totp_secret: secret 2FA base32, bỏ trống nếu không bật 2FA). Mã tài khoản lấy
 từ email (sha1, 12 ký tự) nên đổi thứ tự hay mật khẩu trong file không làm mất
 phiên đăng nhập (profile trình duyệt) của tài khoản.
 """
@@ -11,6 +12,9 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Sequence
+
+from totp import normalize_secret, totp
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "accounts.json"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / "ElevenLabsTool"
@@ -21,6 +25,7 @@ class Account:
     account_id: str
     email: str
     password: str = field(default="", repr=False)
+    totp_secret: str = field(default="", repr=False)
 
 
 def account_id_for(email: str) -> str:
@@ -52,8 +57,29 @@ def load_accounts(path: Path = CONFIG_PATH) -> tuple[list[Account], list[str]]:
             continue
         seen.add(account_id)
         password = row.get("password")
-        accounts.append(Account(account_id, email, password if isinstance(password, str) else ""))
+        secret = row.get("totp_secret")
+        secret = normalize_secret(secret) if isinstance(secret, str) else ""
+        if secret:
+            try:
+                totp(secret)
+            except ValueError as error:
+                problems.append(f"{email}: {error} Bỏ qua secret 2FA.")
+                secret = ""
+        accounts.append(
+            Account(account_id, email, password if isinstance(password, str) else "", secret)
+        )
     return accounts, problems
+
+
+def save_accounts(accounts: Sequence[Account], path: Path = CONFIG_PATH) -> None:
+    """Ghi danh sách (màn hình Config). Ghi file tạm rồi thay, để lỗi giữa chừng không mất file cũ."""
+    data = {"accounts": [
+        {"email": a.email, "password": a.password, "totp_secret": a.totp_secret} for a in accounts
+    ]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, path)
 
 
 def _state_path() -> Path:

@@ -119,3 +119,24 @@ def test_signed_in_status_from_url(config):
     assert window.status_label.text() == "…"
     window._refresh_signed_in(QUrl("https://elevenlabs.io/app/home"))  # SPA navigation, no load
     assert "Đã đăng nhập" in window.status_label.text()
+
+
+def test_apply_config_saves_and_reloads(config):
+    import time
+
+    from accounts import Account, account_id_for, load_accounts
+    from totp import totp
+
+    window = make(config)
+    secret = "JBSWY3DPEHPK3PXP"
+    rows = [Account(account_id_for("new@x.com"), "new@x.com", "np", secret)]
+    window.apply_config(rows)
+    assert load_accounts(config)[0] == rows
+    assert [window.combo.itemText(i) for i in range(window.combo.count())] == ["new@x.com"]
+    before = totp(secret)
+    code = window.autofill._otp()
+    assert code in {before, totp(secret, time.time())}
+
+
+def test_otp_empty_without_secret(config):
+    assert make(config).autofill._otp() == ""

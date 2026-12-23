@@ -1,6 +1,6 @@
 {
   "accounts": [
-    {"email": "ban@example.com", "password": "mat-khau"},
-    {"email": "tai-khoan-google@example.com", "password": ""}
+    {"email": "ban@example.com", "password": "mat-khau", "totp_secret": "JBSW Y3DP EHPK 3PXP"},
+    {"email": "tai-khoan-google@example.com", "password": "", "totp_secret": ""}
   ]
 }

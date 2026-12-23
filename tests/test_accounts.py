@@ -93,3 +93,38 @@ def test_user_agent_hides_qtwebengine(tmp_path, monkeypatch):
     monkeypatch.setattr(browser, "_profiles", {})
     agent = browser.profile_for("ua", app).httpUserAgent()
     assert "QtWebEngine" not in agent and "Chrome/" in agent
+
+
+def test_load_totp_secret(tmp_path):
+    path = write(tmp_path / "a.json", {"accounts": [
+        {"email": "one@x.com", "password": "p", "totp_secret": "jbsw y3dp ehpk 3pxp"},
+        {"email": "two@x.com", "password": "p"},
+    ]})
+    loaded, problems = load_accounts(path)
+    assert [a.totp_secret for a in loaded] == ["JBSWY3DPEHPK3PXP", ""]
+    assert problems == []
+
+
+def test_invalid_totp_secret_reported(tmp_path):
+    path = write(tmp_path / "a.json", {"accounts": [
+        {"email": "one@x.com", "password": "p", "totp_secret": "not base32 !!"},
+    ]})
+    loaded, problems = load_accounts(path)
+    assert loaded[0].totp_secret == ""
+    assert len(problems) == 1 and "one@x.com" in problems[0]
+
+
+def test_repr_hides_totp_secret():
+    assert "JBSW" not in repr(Account("id", "a@b.c", "pw", "JBSWY3DPEHPK3PXP"))
+
+
+def test_save_accounts_roundtrip(tmp_path):
+    from accounts import save_accounts
+
+    path = tmp_path / "config" / "accounts.json"
+    rows = [Account(account_id_for("one@x.com"), "one@x.com", "p1", "JBSWY3DPEHPK3PXP"),
+            Account(account_id_for("two@x.com"), "two@x.com", "", "")]
+    save_accounts(rows, path)
+    loaded, problems = load_accounts(path)
+    assert loaded == rows and problems == []
+    assert not list(path.parent.glob("*.tmp"))  # written via temp file + replace

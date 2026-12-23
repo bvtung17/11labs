@@ -43,8 +43,8 @@ def js(page: QWebEnginePage, script: str):
     return box.get("r")
 
 
-def step(page, email="me@x.com", password="pw") -> str:
-    status = json.loads(js(page, login_script(email, password)))["status"]
+def step(page, email="me@x.com", password="pw", **kwargs) -> str:
+    status = json.loads(js(page, login_script(email, password, **kwargs)))["status"]
     wait(1100)  # the script clicks after 150 ms; a hidden page clamps timers to ~1 s
     return status
 
@@ -223,3 +223,48 @@ def test_authenticator_code_is_verification():
 
 def test_authenticator_text_is_verification():
     assert step(load("signin_2fa_text.html")) == "verification-required"
+
+
+def test_fills_otp_and_submits_once():
+    page = load("signin_2fa.html")
+    assert step(page, otp="123456") == "submitted-otp"
+    assert fields(page) == ["123456"]
+    assert clicks(page)["signin"] == 1
+    assert step(page, otp="654321") == "waiting-otp"
+    assert clicks(page)["signin"] == 1
+
+
+def test_fills_otp_digit_boxes():
+    page = load("signin_2fa_boxes.html")
+    assert step(page, otp="123456") == "submitted-otp"
+    assert fields(page) == list("123456")
+    assert clicks(page) == {"google": 0, "signin": 1}
+
+
+def test_otp_not_resubmitted_when_disallowed():
+    page = load("signin_2fa.html")
+    assert step(page, otp="123456", allow_otp=False) == "waiting-otp"
+    assert fields(page) == [""] and clicks(page)["signin"] == 0
+
+
+def test_otp_ignored_on_password_page():
+    page = load("signin.html")
+    assert step(page, otp="123456") == "submitted-password"
+    assert fields(page) == ["", "", "me@x.com", "pw"]
+
+
+def test_autofill_passes_fresh_otp_and_blocks_resubmit():
+    page = FakePage(answer="submitted-otp")
+    page.scripts = []
+    original = page.runJavaScript
+    page.runJavaScript = lambda s, w, cb: (page.scripts.append(s), original(s, w, cb))
+    autofill = LoginAutofill(page, lambda: ("a@b.c", "pw"), otp=lambda: "987654", retry_ms=10_000)
+    autofill.start()
+    wait(50)
+    assert '"987654"' in page.scripts[0] and "const allowOtp = true" in page.scripts[0]
+    page.loadFinished.emit(True)
+    wait(50)
+    assert "const allowOtp = false" in page.scripts[-1]
+    autofill.allow_submit_again()
+    autofill.start()
+    assert "const allowOtp = true" in page.scripts[-1]

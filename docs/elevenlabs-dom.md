@@ -22,8 +22,10 @@ Sau đăng nhập (chạy thật 2026-12-23): `/app` → `/app/sign-in?redirect=
 `/app/home` (điều hướng SPA). Nhận biết đã đăng nhập theo path `/app/...` ngoài `/app/sign-in*`,
 `/app/sign-up*`, `/app/sso*`; riêng `/app` trần chưa tính (có thể còn redirect).
 
-Tài khoản bật 2FA: sau mật khẩu, trang hỏi mã authenticator (6 số) — app báo
-`verification-required`, người dùng tự nhập. DOM bước này chưa đo; app nhận theo
-`input[autocomplete="one-time-code"]` hoặc chữ authenticator / two-factor / verification code.
+Tài khoản bật 2FA: sau mật khẩu, trang hỏi mã authenticator (6 số). Có `totp_secret` trong
+config → app tự tính mã (TOTP RFC 6238, `src/totp.py`) và điền + bấm một lần; không có →
+`verification-required`, người dùng tự nhập. DOM bước này chưa đo; app nhận một ô
+(`autocomplete=one-time-code` / name chứa otp|code / `maxlength=6`) hoặc ≥4 ô `maxlength=1`,
+hoặc chữ authenticator / two-factor / verification code.
 
 Phiên đăng nhập giữ qua lần tắt/mở app (đóng app bình thường; cookie trong profile của tài khoản).
