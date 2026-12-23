@@ -118,7 +118,7 @@ class MainWindow(QMainWindow):
         self.view.setPage(self.page)
         if old_page is not None:
             old_page.deleteLater()
-        self.page.loadFinished.connect(self._on_loaded)
+        self.page.urlChanged.connect(self._refresh_signed_in)
         if account_id != MANUAL_PROFILE:  # manual: nothing to fill, sign in by hand
             self.autofill = LoginAutofill(
                 self.page, lambda current=account_id: self._credentials(current), self
@@ -128,10 +128,11 @@ class MainWindow(QMainWindow):
             self._set_status(f"Đang mở ElevenLabs cho {self._credentials(account_id)[0]}…")
         self.page.setUrl(QUrl(self._start_url or (APP_URL if account_id != MANUAL_PROFILE else SIGNIN_URL)))
 
-    def _on_loaded(self, ok: bool) -> None:
+    def _refresh_signed_in(self, url: QUrl) -> None:
+        # Bare /app may still redirect to sign-in; a deeper /app/... page means signed in.
         signed_in_by_autofill = self.autofill is not None and self.autofill.state == STATUS_SIGNED_IN
-        if ok and is_signed_in_url(self.page.url()) and not signed_in_by_autofill:
-            self._set_status("Đã đăng nhập (phiên đã lưu).")
+        if is_signed_in_url(url) and url.path().rstrip("/") != "/app" and not signed_in_by_autofill:
+            self._set_status("Đã đăng nhập.")
 
     def _set_status(self, message: str) -> None:
         self.status_label.setText(message)

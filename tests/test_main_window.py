@@ -108,3 +108,14 @@ def test_manual_profile_has_no_autofill(tmp_path, monkeypatch):
     window = make(bad)
     assert window.autofill is None
     assert "không đọc được" in window.config_label.text()
+
+
+def test_signed_in_status_from_url(config):
+    from PySide6.QtCore import QUrl
+
+    window = make(config)
+    window.status_label.setText("…")
+    window._refresh_signed_in(QUrl("https://elevenlabs.io/app"))  # may still redirect to sign-in
+    assert window.status_label.text() == "…"
+    window._refresh_signed_in(QUrl("https://elevenlabs.io/app/home"))  # SPA navigation, no load
+    assert "Đã đăng nhập" in window.status_label.text()
