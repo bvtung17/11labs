@@ -24,7 +24,9 @@ Sau đăng nhập (chạy thật 2026-12-23): `/app` → `/app/sign-in?redirect=
 
 Tài khoản bật 2FA: sau mật khẩu, trang hỏi mã authenticator (6 số). Có `totp_secret` trong
 config → app tự tính mã (TOTP RFC 6238, `src/totp.py`) và điền + bấm một lần; không có →
-`verification-required`, người dùng tự nhập. DOM bước này chưa đo; app nhận một ô
+`verification-required`, người dùng tự nhập. Chạy thật 2026-12-23: bước 2FA **cùng URL**
+`/app/sign-in`, form email/mật khẩu **vẫn nằm trong DOM**, tiêu đề "2FA Required", 6 ô dạng
+input-otp (3 - 3), nút "Confirm Code" bị disable tới khi đủ 6 số. App nhận một ô
 (`autocomplete=one-time-code` / name chứa otp|code / `maxlength=6`) hoặc ≥4 ô `maxlength=1`,
 hoặc chữ authenticator / two-factor / verification code.
 
