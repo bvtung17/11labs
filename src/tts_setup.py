@@ -27,25 +27,37 @@ PRESETS: dict[str, tuple[int, int]] = {
     "Phim tài liệu": (55, 85),
 }
 
-# Ô "Language override" trên trang (đo 2026-12-23): đúng tên ElevenLabs dùng.
-LANGUAGES = (
-    "Acehnese", "Afrikaans", "Amharic", "Antillean Creole", "Arabic", "Armenian", "Assamese",
-    "Asturian", "Azerbaijani", "Balinese", "Baoulé", "Bashkir", "Basque", "Belarusian", "Bengali",
-    "Betawi", "Bhili", "Bikol", "Bosnian", "Bulgarian", "Burmese", "Cantonese", "Catalan", "Cebuano",
-    "Chichewa", "Chinese", "Croatian", "Czech", "Danish", "Dogri", "Dutch", "English", "Estonian",
-    "Ewe", "Fang", "Filipino", "Finnish", "French", "Fula (Pulaar)", "Galician", "Georgian", "German",
-    "Greek", "Gujarati", "Hausa", "Hebrew", "Hindi", "Hungarian", "Icelandic", "Ilocano",
-    "Indonesian", "Irish", "Italian", "Jamaican Creole", "Japanese", "Javanese", "Kabyle", "Kamba",
-    "Kannada", "Kashmiri", "Kazakh", "Khmer", "Kinyarwanda", "Kirghiz", "Konkani", "Korean", "Lao",
-    "Latvian", "Lingala", "Lithuanian", "Luganda", "Luhya", "Luxembourgish", "Macedonian",
-    "Makasar", "Malagasy", "Malay", "Malayalam", "Maltese", "Maori", "Marathi", "Mongolian",
-    "Morisyen", "Nepali", "Norwegian", "Occitan", "Odia", "Okinawan", "Papiamento", "Pashto",
-    "Persian", "Polish", "Portuguese", "Punjabi", "Romanian", "Russian", "Sasak", "Serbian", "Shona",
-    "Sindhi", "Sinhala", "Slovak", "Slovenian", "Somali", "Sorani Kurdish", "Spanish", "Sukuma",
-    "Sundanese", "Swahili", "Swedish", "Tajik", "Tamil", "Tatar", "Telugu", "Thai", "Tibetan",
-    "Tigrinya", "Tswana", "Turkish", "Ukrainian", "Urdu", "Uyghur", "Uzbek", "Vietnamese", "Welsh",
-    "Wolof", "Yoruba", "Zaza", "Zulu",
-)
+# Tên = ô "Language override" trên trang (đo 2026-12-23), đúng tên ElevenLabs dùng.
+# ISO code cho tham số required_languages của API shared-voices (picker dùng ja, vi...).
+LANGUAGE_CODES: dict[str, str] = {
+    "Acehnese": "ace", "Afrikaans": "af", "Amharic": "am", "Antillean Creole": "gcf",
+    "Arabic": "ar", "Armenian": "hy", "Assamese": "as", "Asturian": "ast", "Azerbaijani": "az",
+    "Balinese": "ban", "Baoulé": "bci", "Bashkir": "ba", "Basque": "eu", "Belarusian": "be",
+    "Bengali": "bn", "Betawi": "bew", "Bhili": "bhb", "Bikol": "bik", "Bosnian": "bs",
+    "Bulgarian": "bg", "Burmese": "my", "Cantonese": "yue", "Catalan": "ca", "Cebuano": "ceb",
+    "Chichewa": "ny", "Chinese": "zh", "Croatian": "hr", "Czech": "cs", "Danish": "da",
+    "Dogri": "doi", "Dutch": "nl", "English": "en", "Estonian": "et", "Ewe": "ee", "Fang": "fan",
+    "Filipino": "fil", "Finnish": "fi", "French": "fr", "Fula (Pulaar)": "ff", "Galician": "gl",
+    "Georgian": "ka", "German": "de", "Greek": "el", "Gujarati": "gu", "Hausa": "ha",
+    "Hebrew": "he", "Hindi": "hi", "Hungarian": "hu", "Icelandic": "is", "Ilocano": "ilo",
+    "Indonesian": "id", "Irish": "ga", "Italian": "it", "Jamaican Creole": "jam", "Japanese": "ja",
+    "Javanese": "jv", "Kabyle": "kab", "Kamba": "kam", "Kannada": "kn", "Kashmiri": "ks",
+    "Kazakh": "kk", "Khmer": "km", "Kinyarwanda": "rw", "Kirghiz": "ky", "Konkani": "kok",
+    "Korean": "ko", "Lao": "lo", "Latvian": "lv", "Lingala": "ln", "Lithuanian": "lt",
+    "Luganda": "lg", "Luhya": "luy", "Luxembourgish": "lb", "Macedonian": "mk", "Makasar": "mak",
+    "Malagasy": "mg", "Malay": "ms", "Malayalam": "ml", "Maltese": "mt", "Maori": "mi",
+    "Marathi": "mr", "Mongolian": "mn", "Morisyen": "mfe", "Nepali": "ne", "Norwegian": "no",
+    "Occitan": "oc", "Odia": "or", "Okinawan": "ryu", "Papiamento": "pap", "Pashto": "ps",
+    "Persian": "fa", "Polish": "pl", "Portuguese": "pt", "Punjabi": "pa", "Romanian": "ro",
+    "Russian": "ru", "Sasak": "sas", "Serbian": "sr", "Shona": "sn", "Sindhi": "sd",
+    "Sinhala": "si", "Slovak": "sk", "Slovenian": "sl", "Somali": "so", "Sorani Kurdish": "ckb",
+    "Spanish": "es", "Sukuma": "suk", "Sundanese": "su", "Swahili": "sw", "Swedish": "sv",
+    "Tajik": "tg", "Tamil": "ta", "Tatar": "tt", "Telugu": "te", "Thai": "th", "Tibetan": "bo",
+    "Tigrinya": "ti", "Tswana": "tn", "Turkish": "tr", "Ukrainian": "uk", "Urdu": "ur",
+    "Uyghur": "ug", "Uzbek": "uz", "Vietnamese": "vi", "Welsh": "cy", "Wolof": "wo", "Yoruba": "yo",
+    "Zaza": "zza", "Zulu": "zu",
+}
+LANGUAGES = tuple(LANGUAGE_CODES)
 
 
 def is_tts_url(url: QUrl) -> bool:
@@ -77,12 +89,6 @@ _HELPERS = r"""
     if (vis(t)) { press(t); return true; } return false; };
   const escape = () => [document.activeElement, document].forEach((t) => t && t.dispatchEvent(
     new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})));
-  // Voice rows: their "Use" button is labelled "Select <name>".
-  const voiceNames = (dlg) => [...dlg.querySelectorAll('button[aria-label^="Select "]')].filter(vis)
-    .map((b) => b.getAttribute('aria-label').slice(7).trim());
-  const voiceRows = (dlg) => [...dlg.querySelectorAll('button[aria-label^="Select "]')].filter(vis)
-    .map((b) => { let row = b; for (let i = 0; i < 6 && row.parentElement; i++) {
-      row = row.parentElement; if (row.querySelector('[aria-label=Play]')) break; } return txt(row); });
   const tab = (dlg, name) => [...dlg.querySelectorAll('[role=tab]')].find((t) => txt(t) === name);
 """
 
@@ -148,67 +154,59 @@ def settings_script(language: str, stability: int, similarity: int) -> str:
 """, language=language, stability=stability, similarity=similarity, autoLanguage=AUTO_LANGUAGE)
 
 
-def voice_list_script(language: str) -> str:
-    """Mở bộ chọn giọng, lọc ngôn ngữ + loại giọng tính giá riêng, đọc 2 tab rồi đóng. Không chọn giọng."""
+# Gắn vào profile (DocumentCreation, MainWorld): nhớ header Authorization mà chính trang
+# gửi tới api*.elevenlabs.io, để voice_preload_script gọi API như picker giọng. Token
+# chỉ nằm trong trang và chỉ được gửi lại đúng origin API đã ghi.
+AUTH_HOOK = r"""(() => { const send = window.fetch;
+  window.fetch = function (input, init) {
+    try { const url = String((input && input.url) || input);
+      const auth = new Headers((init && init.headers) || {}).get('authorization');
+      if (auth && /^https:\/\/api(\.[a-z]+)?\.elevenlabs\.io\//.test(url))
+        window.__xiAuth = {api: new URL(url).origin, auth}; } catch (e) {}
+    return send.apply(this, arguments); }; })()"""
+
+
+def voice_preload_script(codes: dict[str, str], run_id: str) -> str:
+    """Tải sẵn giọng miễn phí cho mọi ngôn ngữ qua API của trang (không đụng giao diện).
+
+    Thư viện: cùng truy vấn picker gửi (shared-voices, required_languages, bỏ giá riêng),
+    lấy giọng free_users_allowed. Mặc định: /v1/voices có ngôn ngữ đó trong verified_languages.
+    Một lần chạy = một run_id; trang tải lại thì chạy lại từ đầu.
+    """
     return _script(r"""
-  const dlg = dialog();
-  if (!dlg) {
-    if (!vis(selector())) return {status: openPanel() ? 'panel-opening' : 'loading'};
-    press(selector());
-    return {status: 'picker-opening'};
+  let job = window.__xiPreload;
+  if (!job || job.runId !== runId) {
+    const auth = window.__xiAuth;
+    if (!auth) return {status: 'waiting-auth'};
+    job = window.__xiPreload = {runId, done: 0, voices: {}, failed: [], finished: false};
+    (async () => {
+      const get = async (path) => {
+        const r = await fetch(auth.api + path, {headers: {Authorization: auth.auth}});
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json(); };
+      let mine = [];
+      try { mine = (await get('/v1/voices')).voices || []; } catch (e) {}
+      const queue = Object.entries(codes);
+      const worker = async () => {
+        for (let item = queue.shift(); item; item = queue.shift()) {
+          const [language, code] = item;
+          try {
+            const page = await get('/v1/shared-voices?include_custom_rates=false&required_languages=' +
+              encodeURIComponent(code) + '&sort=trending&page_size=100&page=0');
+            job.voices[language] = {
+              library: (page.voices || []).filter((v) => v.free_users_allowed).map((v) => v.name.trim()),
+              default: mine.filter((v) => (v.verified_languages || []).some((l) => l.language === code))
+                .map((v) => v.name.trim())};
+          } catch (e) { job.failed.push(language); }
+          job.done++;
+        } };
+      await Promise.all(Array.from({length: 6}, worker));
+      job.finished = true;
+    })();
   }
-  // The picker remembers its language filter: a different one shows its name plus a
-  // "Clear languages" button, and the chip only says "Select Language" once cleared.
-  const filter = [...dlg.querySelectorAll('button')].find((b) => vis(b) &&
-    (txt(b) === 'Select Language' || txt(b) === language));
-  if (!filter) {
-    const clear = [...dlg.querySelectorAll('button[aria-label="Clear languages"]')].find(vis);
-    if (clear) { press(clear); return {status: 'filter-clearing'}; }
-    return {status: 'picker-loading'};
-  }
-  if (txt(filter) !== language) {
-    const option = [...document.querySelectorAll('[role=option], [role=menuitem], [cmdk-item]')]
-      .filter(vis).find((o) => txt(o) === language);
-    if (option) { press(option); return {status: 'filter-language'}; }
-    press(filter);
-    return {status: 'filter-opening'};
-  }
-  // Free plan: voices with a custom credit rate are "not available for free users".
-  // The filter is the aria-pressed "Exclude" toggle inside the "Custom rates" section
-  // (the section header / chevron also say "Exclude" once it is on: never press those).
-  // The picker remembers it, so press only while it is off.
-  const exclude = [...dlg.querySelectorAll('button[aria-pressed]')].find((b) => vis(b) && txt(b) === 'Exclude');
-  if (!exclude || exclude.getAttribute('aria-pressed') !== 'true') {
-    if (exclude) { press(exclude); return {status: 'rates-excluded'}; }
-    const header = [...dlg.querySelectorAll('button')].find((b) => vis(b) &&
-      [...b.querySelectorAll('span')].some((sp) => sp.textContent.trim() === 'Custom rates'));
-    if (!header) return {status: 'picker-loading'};
-    press(header);
-    return {status: 'rates-opening'};
-  }
-  // The picker remembers the search box too (a voice pick leaves its name there).
-  const search = [...dlg.querySelectorAll('input')].find((i) => vis(i) && /start typing/i.test(i.placeholder || ''));
-  if (search && search.value) { setValue(search, ''); return {status: 'search-clearing'}; }
-  const explore = tab(dlg, 'Explore'), mine = tab(dlg, 'My voices');
-  if (dlg.dataset.ttsLibrary === undefined) {
-    if (explore && explore.getAttribute('aria-selected') !== 'true') { press(explore); return {status: 'tab-explore'}; }
-    // The list reloads after each filter/search change and fills in batches (real run:
-    // 8 of 30 rows at first): take it once every row is in the language and the count
-    // has not changed for 2 s, or after 20 s whatever is there.
-    const rows = voiceRows(dlg);
-    const now = Date.now();
-    if (!dlg.dataset.ttsStart) dlg.dataset.ttsStart = now;
-    if (String(rows.length) !== dlg.dataset.ttsCount) { dlg.dataset.ttsCount = rows.length; dlg.dataset.ttsSince = now; }
-    const settled = rows.length > 0 && rows.every((r) => r.includes(language)) && now - dlg.dataset.ttsSince >= 2000;
-    if (!settled && now - dlg.dataset.ttsStart < 20000) return {status: 'library-loading'};
-    dlg.dataset.ttsLibrary = JSON.stringify(voiceNames(dlg).filter((_, i) => rows[i].includes(language)));
-  }
-  if (mine && mine.getAttribute('aria-selected') !== 'true') { press(mine); return {status: 'tab-mine'}; }
-  if (!dlg.dataset.ttsMineSettled) { dlg.dataset.ttsMineSettled = '1'; return {status: 'default-loading'}; }
-  const result = {status: 'voices', library: JSON.parse(dlg.dataset.ttsLibrary), default: voiceNames(dlg)};
-  escape();
-  return result;
-""", language=language)
+  if (!job.finished) return {status: 'preloading', done: job.done};
+  return {status: 'preloaded', voices: job.voices, failed: job.failed};
+""", codes=codes, runId=run_id)
 
 
 def voice_select_script(name: str) -> str:
@@ -226,12 +224,15 @@ def voice_select_script(name: str) -> str:
     press(sel);
     return {status: 'picker-opening'};
   }
-  // The picker remembers its tab (the list job leaves it on "My voices"): start at Explore.
+  // The picker remembers its tab (e.g. "My voices"): start at Explore.
   const explore = tab(dlg, 'Explore');
   if (!dlg.dataset.ttsPhase) {
     dlg.dataset.ttsPhase = 'explore';
     if (explore && explore.getAttribute('aria-selected') !== 'true') { press(explore); return {status: 'voice-tab'}; }
   }
+  // It remembers the language filter too: a voice of another language would never show.
+  const clear = [...dlg.querySelectorAll('button[aria-label="Clear languages"]')].find(vis);
+  if (clear) { press(clear); return {status: 'filter-clearing'}; }
   const search = [...dlg.querySelectorAll('input')].find((i) => vis(i) && /start typing|search/i.test(i.placeholder || '')
     && !/languages/i.test(i.placeholder || ''));
   if (!search) return {status: 'picker-loading'};
@@ -252,10 +253,11 @@ def voice_select_script(name: str) -> str:
 
 
 class StepRunner(QObject):
-    """Chạy ``script()`` trên trang TTS mỗi ``retry_ms`` tới khi trạng thái thuộc ``done``."""
+    """Chạy ``script()`` mỗi ``retry_ms`` tới khi trạng thái thuộc ``done``, khi trang còn
+    thỏa ``on_page`` (mặc định: trang Text to Speech)."""
 
     progress = Signal(str)
-    # (trạng thái cuối, dữ liệu kèm theo). "failed": hết lượt; "left-page": rời trang TTS.
+    # (trạng thái cuối, dữ liệu kèm theo). "failed": hết lượt; "left-page": on_page sai.
     finished = Signal(str, dict)
 
     def __init__(
@@ -267,9 +269,11 @@ class StepRunner(QObject):
         *,
         retry_ms: int = 700,
         max_attempts: int = 60,
+        on_page: Callable[[QUrl], bool] = is_tts_url,
     ) -> None:
         super().__init__(parent)
         self._page = page
+        self._on_page = on_page
         self._script = script
         self._done = done
         self._retry_ms = retry_ms
@@ -295,7 +299,7 @@ class StepRunner(QObject):
         if generation != self._generation:
             return
         try:
-            on_page = is_tts_url(self._page.url())
+            on_page = self._on_page(self._page.url())
         except RuntimeError:  # page deleted
             on_page = False
         if not on_page:

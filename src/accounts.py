@@ -129,8 +129,10 @@ def load_voice_cache(language: str, path: Path | None = None) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
-def save_voice_cache(language: str, voices: dict, path: Path | None = None) -> None:
+def save_voice_caches(caches: dict[str, dict], path: Path | None = None) -> None:
+    """Ghi danh sách giọng của các ngôn ngữ trong ``caches``, giữ ngôn ngữ khác (một lần ghi file)."""
     cache = _load_state(path).get("voices", {})
     cache = cache if isinstance(cache, dict) else {}
-    cache[language] = {"library": list(voices.get("library", [])), "default": list(voices.get("default", []))}
+    for language, voices in caches.items():
+        cache[language] = {"library": list(voices.get("library", [])), "default": list(voices.get("default", []))}
     _save_state(path, voices=cache)

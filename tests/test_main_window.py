@@ -7,12 +7,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
 
 import accounts
 import browser
+import main_window
 from main_window import MainWindow
 
 
@@ -160,22 +162,25 @@ def test_choose_language_enables_voice_and_saves(config):
     assert accounts.load_tts()["language"] == "Vietnamese"
 
 
+def _preloaded(window, voices, failed=()):
+    window._on_preloaded("preloaded", {"voices": voices, "failed": list(failed)})
+
+
 def test_voice_list_fills_combo(config):
     window = make(config)
     window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
-    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": ["Roger - Laid-Back"]})
+    _preloaded(window, {"Vietnamese": {"library": ["Minh Khoi - Natural Storyteller"], "default": ["Roger - Laid-Back"]}})
     items = [(window.voice_combo.itemText(i), window.voice_combo.itemData(i)) for i in range(window.voice_combo.count())]
     assert items[0][1] == ""
     assert ("Minh Khoi - Natural Storyteller", "Minh Khoi - Natural Storyteller") in items
     assert ("Roger - Laid-Back (mặc định)", "Roger - Laid-Back") in items
-    assert "2" in window.status_label.text() or "1" in window.status_label.text()
 
 
 def test_tts_config_restored(config):
     window = make(config)
     window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
     window.preset_combo.setCurrentIndex(window.preset_combo.findData("Phim tài liệu"))
-    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    _preloaded(window, {"Vietnamese": {"library": ["Minh Khoi - Natural Storyteller"], "default": []}})
     window.voice_combo.setCurrentIndex(window.voice_combo.findData("Minh Khoi - Natural Storyteller"))
     assert accounts.load_tts() == {"language": "Vietnamese", "preset": "Phim tài liệu",
                                    "voice": "Minh Khoi - Natural Storyteller"}
@@ -188,7 +193,7 @@ def test_tts_config_restored(config):
 def test_changing_language_resets_voice(config):
     window = make(config)
     window.lang_combo.setCurrentIndex(window.lang_combo.findData("Vietnamese"))
-    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    _preloaded(window, {"Vietnamese": {"library": ["Minh Khoi - Natural Storyteller"], "default": []}})
     window.voice_combo.setCurrentIndex(1)
     window.lang_combo.setCurrentIndex(window.lang_combo.findData("Japanese"))
     assert window.voice_combo.count() == 1 and accounts.load_tts()["voice"] == ""
@@ -215,48 +220,110 @@ def _pick_language(window, language):
 
 def test_cached_voices_shown_at_start(config):
     accounts.save_tts({"language": "Vietnamese", "preset": "Phim tài liệu", "voice": ""})
-    accounts.save_voice_cache("Vietnamese", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    accounts.save_voice_caches({"Vietnamese": {"library": ["Minh Khoi - Natural Storyteller"], "default": []}})
     window = make(config)
     assert window.voice_combo.findData("Minh Khoi - Natural Storyteller") > 0
 
 
-def test_language_change_uses_cache_without_loading(config, monkeypatch):
-    accounts.save_voice_cache("Japanese", {"library": ["Aiko - Calm"], "default": []})
+def test_language_change_uses_cache_without_page_jobs(config, monkeypatch):
+    accounts.save_voice_caches({"Japanese": {"library": ["Aiko - Calm"], "default": []}})
     window = make(config)
-    calls = []
-    monkeypatch.setattr(window, "load_voices", lambda: calls.append(1))
+    jobs = []
+    monkeypatch.setattr(window, "_run", lambda *a: jobs.append(a))
+    monkeypatch.setattr(window, "preload_voices", lambda: jobs.append("preload"))
     _pick_language(window, "Japanese")
-    assert window.voice_combo.findData("Aiko - Calm") > 0 and calls == []
+    assert window.voice_combo.findData("Aiko - Calm") > 0 and jobs == []
+    _pick_language(window, "Vietnamese")  # nothing cached yet: still no page action
+    assert window.voice_combo.count() == 1 and jobs == []
 
 
-def test_language_change_without_cache_loads_voices(config, monkeypatch):
+def test_preloaded_voices_cached_for_every_language(config):
+    accounts.save_voice_caches({"Welsh": {"library": ["Old - Voice"], "default": []}})
     window = make(config)
-    calls = []
-    monkeypatch.setattr(window, "load_voices", lambda: calls.append(1))
-    _pick_language(window, "Vietnamese")
-    assert calls == [1]
-
-
-def test_load_voices_off_tts_page_goes_there_then_loads(config, monkeypatch):
-    window = make(config)
-    _pick_language(window, "Vietnamese")
-    went = []
-    monkeypatch.setattr(window, "_go_to_tts", lambda: went.append(1) or False)
-    window.load_voices()
-    assert went == [1] and window._voices_pending
-
-
-def test_voices_loaded_after_apply_when_missing(config, monkeypatch):
-    window = make(config)
-    _pick_language(window, "Vietnamese")
-    calls = []
-    monkeypatch.setattr(window, "load_voices", lambda: calls.append(1))
-    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
-    assert calls == [1]
-
-
-def test_voice_list_saved_to_cache(config):
-    window = make(config)
-    _pick_language(window, "Vietnamese")
-    window._on_voices("voices", {"library": ["Minh Khoi - Natural Storyteller"], "default": []})
+    _pick_language(window, "Japanese")
+    _preloaded(window, {"Vietnamese": {"library": ["Minh Khoi - Natural Storyteller"], "default": []},
+                        "Japanese": {"library": ["Riku - Deep & Calm Male"], "default": ["George - Storyteller"]}},
+               failed=["Welsh"])
     assert accounts.load_voice_cache("Vietnamese") == {"library": ["Minh Khoi - Natural Storyteller"], "default": []}
+    assert accounts.load_voice_cache("Welsh") == {"library": ["Old - Voice"], "default": []}  # failed: kept
+    assert window.voice_combo.findData("Riku - Deep & Calm Male") > 0  # current language refreshed
+    assert "2" in window.status_label.text() and "Welsh" in window.status_label.text()
+
+
+class FakeRunner(QObject):
+    finished = Signal(str, dict)
+    progress = Signal(str)
+    made = []
+
+    def __init__(self, page, script, done, parent=None, **kwargs):
+        super().__init__(parent)
+        self.script, self.done, self.kwargs, self.started = script, done, kwargs, False
+        FakeRunner.made.append(self)
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        pass
+
+
+def test_voices_preloaded_once_after_sign_in(config, monkeypatch):
+    monkeypatch.setattr(main_window, "StepRunner", FakeRunner)
+    FakeRunner.made = []
+    window = make(config)
+    window._refresh_signed_in(QUrl("https://elevenlabs.io/app/sign-in"))
+    assert FakeRunner.made == []
+    home = QUrl("https://elevenlabs.io/app/home")
+    window._refresh_signed_in(home)
+    window._refresh_signed_in(QUrl(main_window.TTS_URL))
+    assert len(FakeRunner.made) == 1 and FakeRunner.made[0].started
+    runner = FakeRunner.made[0]
+    assert "shared-voices" in runner.script() and runner.kwargs["on_page"](home)
+    runner.finished.emit("left-page", {})  # signed out mid-way: try again next time
+    window._refresh_signed_in(home)
+    assert len(FakeRunner.made) == 2
+
+
+def test_reload_voices_button_always_available(config, monkeypatch):
+    window = make(config)
+    calls = []
+    monkeypatch.setattr(window, "preload_voices", lambda: calls.append(1))
+    assert window.load_voices_button.isEnabled()  # no target language needed: it loads them all
+    window.load_voices_button.click()
+    assert calls == [1]
+
+
+def test_reload_voices_needs_sign_in(config):
+    window = make(config)  # about:blank: not signed in
+    window.preload_voices()
+    assert window._preloader is None and "đăng nhập" in window.status_label.text()
+
+
+def test_profile_remembers_page_api_token(config):
+    from PySide6.QtWebEngineCore import QWebEngineScript
+    from tts_setup import AUTH_HOOK
+
+    scripts = browser.profile_for("someone", app).scripts().find("xi-auth")
+    assert len(scripts) == 1 and scripts[0].sourceCode() == AUTH_HOOK
+    assert scripts[0].injectionPoint() == QWebEngineScript.DocumentCreation
+    assert scripts[0].worldId() == QWebEngineScript.MainWorld
+
+
+def test_auto_apply_after_sign_in_survives_synchronous_url_change(config, monkeypatch):
+    # Real run: Qt emits urlChanged inside setUrl, before apply_tts marked itself pending.
+    window = make(config)
+    _pick_language(window, "Vietnamese")
+    window._start_url = None
+    current = [QUrl("https://elevenlabs.io/app/home")]
+    monkeypatch.setattr(window.page, "url", lambda: current[0])
+
+    def set_url(url):
+        current[0] = url
+        window._refresh_signed_in(url)
+
+    monkeypatch.setattr(window.page, "setUrl", set_url)
+    monkeypatch.setattr(window, "preload_voices", lambda url=None: None)
+    runs = []
+    monkeypatch.setattr(window, "_run", lambda script, done, on_finished: runs.append(done))
+    window._refresh_signed_in(current[0])
+    assert runs == [{"settings-done"}]

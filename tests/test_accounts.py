@@ -143,13 +143,14 @@ def test_tts_config_roundtrip_keeps_last(tmp_path):
 
 
 def test_voice_cache_roundtrip(tmp_path):
-    from accounts import load_tts, load_voice_cache, save_tts, save_voice_cache
+    from accounts import load_tts, load_voice_cache, save_tts, save_voice_caches
 
     state = tmp_path / "state.json"
     save_tts({"language": "Vietnamese"}, state)
     assert load_voice_cache("Vietnamese", state) is None
-    save_voice_cache("Vietnamese", {"library": ["A - x"], "default": []}, state)
-    save_voice_cache("Japanese", {"library": ["B - y"], "default": ["C - z"]}, state)
-    assert load_voice_cache("Vietnamese", state) == {"library": ["A - x"], "default": []}
-    assert load_voice_cache("Japanese", state)["default"] == ["C - z"]
+    save_voice_caches({"Vietnamese": {"library": ["A - x"], "default": []},
+                       "Japanese": {"library": ["B - y"], "default": ["C - z"]}}, state)
+    save_voice_caches({"Japanese": {"library": ["D - w"], "default": []}}, state)  # a later round
+    assert load_voice_cache("Vietnamese", state) == {"library": ["A - x"], "default": []}  # kept
+    assert load_voice_cache("Japanese", state) == {"library": ["D - w"], "default": []}
     assert load_tts(state) == {"language": "Vietnamese"}

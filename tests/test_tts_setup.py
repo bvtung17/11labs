@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 
 from tts_setup import (
-    LANGUAGES, PRESETS, TTS_URL, StepRunner, is_tts_url, settings_script, voice_list_script,
-    voice_select_script,
+    AUTH_HOOK, LANGUAGE_CODES, LANGUAGES, PRESETS, TTS_URL, StepRunner, is_tts_url, settings_script,
+    voice_preload_script, voice_select_script,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tts.html"
@@ -44,8 +44,8 @@ def js(page, script):
     return box.get("r")
 
 
-def run(page, make_script, done, max_attempts=400):
-    runner = StepRunner(page, make_script, done, retry_ms=50, max_attempts=max_attempts)
+def run(page, make_script, done, max_attempts=400, **kwargs):
+    runner = StepRunner(page, make_script, done, retry_ms=50, max_attempts=max_attempts, **kwargs)
     result = {}
     loop = QEventLoop()
     runner.finished.connect(lambda status, data: (result.update(status=status, data=data), loop.quit()))
@@ -72,6 +72,13 @@ def test_presets_match_user_table():
 
 def test_languages_measured_list():
     assert len(LANGUAGES) == 129 and "Vietnamese" in LANGUAGES and "Baoulé" in LANGUAGES
+
+
+def test_every_language_has_its_own_api_code():
+    assert LANGUAGES == tuple(LANGUAGE_CODES)
+    assert len(set(LANGUAGE_CODES.values())) == 129
+    # Measured: the picker asks shared-voices?required_languages=ja for Japanese.
+    assert LANGUAGE_CODES["Japanese"] == "ja" and LANGUAGE_CODES["Vietnamese"] == "vi"
 
 
 def test_tts_url_helper():
@@ -105,16 +112,6 @@ def test_settings_auto_language():
     result = run(page, lambda: settings_script("", 50, 75), {"settings-done"})
     assert result["status"] == "settings-done"
     assert js(page, "document.getElementById('lang').textContent") == "Auto (Recommended)"
-
-
-def test_voice_list_for_language_excludes_custom_rates():
-    page = load()
-    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
-    assert result["status"] == "voices"
-    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
-    assert result["data"]["default"] == ["Roger - Laid-Back, Casual, Resonant", "Sarah - Mature, Reassuring, Confident"]
-    assert js(page, "document.getElementById('picker').style.display") == "none"  # closed again
-    assert "use:" not in "".join(js(page, "window.log"))  # listing never selects a voice
 
 
 def test_voice_select_library_voice():
@@ -162,41 +159,14 @@ def test_runner_stops_when_page_leaves_tts():
     assert page.calls == 1 and seen == ["left-page"]
 
 
-def test_select_after_listing_returns_to_explore():
-    # Real run 2026-12-23: the list job leaves the picker on "My voices" (remembered),
-    # so picking a library voice next must go back to "Explore".
+def test_select_from_remembered_my_voices_tab_returns_to_explore():
+    # Real run 2026-12-23: the picker remembers the "My voices" tab, so picking a
+    # library voice must go back to "Explore".
     page = load()
-    assert run(page, lambda: voice_list_script("Vietnamese"), {"voices"})["status"] == "voices"
+    js(page, "document.getElementById('tab-mine').click(); 1")
     result = run(page, lambda: voice_select_script("Ninh Đôn – Deep & Warm"), {"voice-done"})
     assert result["status"] == "voice-done"
     assert js(page, "document.getElementById('voice').textContent") == "Ninh Đôn – Deep & Warm"
-
-
-def test_voice_list_keeps_exclude_on_when_remembered():
-    # Real picker remembers "Exclude"; pressing the toggle again would turn it OFF.
-    page = load()
-    js(page, "window.presetExclude(); 1")
-    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
-    assert "Paid Voice - Custom Rate" not in result["data"]["library"]
-    assert js(page, "document.getElementById('exclude').getAttribute('aria-pressed')") == "true"
-    assert "exclude:false" not in js(page, "window.log")
-
-
-def test_voice_list_clears_remembered_search():
-    # Real run: picking a voice leaves its name in the (remembered) search box,
-    # which would cut the next voice list down to that name.
-    page = load()
-    assert run(page, lambda: voice_select_script("Ninh Đôn – Deep & Warm"), {"voice-done"})["status"] == "voice-done"
-    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
-    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
-
-
-def test_voice_list_waits_for_list_to_settle():
-    # Real run: right after clearing the search the list held 8 of 30 rows.
-    page = load()
-    js(page, "window.slowRows = true; 1")
-    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
-    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
 
 
 def test_narrow_window_opens_settings_panel():
@@ -207,17 +177,83 @@ def test_narrow_window_opens_settings_panel():
     assert slider(page, "Stability") == "0.35"
 
 
-def test_narrow_window_voice_list_ignores_settings_drawer():
-    page = load()
-    js(page, "window.makeNarrow(); 1")
-    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
-    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
+def test_runner_can_run_on_other_pages():
+    page = FakePage("https://elevenlabs.io/app/home")
+    runner = StepRunner(page, lambda: "x", {"done"}, retry_ms=0, max_attempts=3, on_page=lambda url: True)
+    seen = []
+    runner.finished.connect(lambda s, d: seen.append(s))
+    runner.start()
+    wait(100)
+    assert page.calls == 3 and seen == ["failed"]
 
 
-def test_voice_list_switches_remembered_language_filter():
-    # Real app run: the picker still had "Vietnamese" when the target became Japanese.
+# Fake API: the page's own fetch, answering like api.us.elevenlabs.io (measured 2026-12-23).
+FAKE_API = r"""
+window.requests = [];
+window.fetch = (url, init) => {
+  window.requests.push({url: String(url), auth: new Headers((init && init.headers) || {}).get('authorization')});
+  const u = new URL(String(url)), lang = u.searchParams.get('required_languages');
+  const ok = (body) => Promise.resolve(new Response(JSON.stringify(body), {status: 200}));
+  if (u.pathname === '/v1/voices') return ok({voices: [
+    {name: 'Roger - Laid-Back', verified_languages: [{language: 'en'}]},
+    {name: 'George - Storyteller', verified_languages: [{language: 'en'}, {language: 'ja'}]}]});
+  if (lang === 'vi') return ok({voices: [
+    {name: 'Minh Khoi - Natural Storyteller', free_users_allowed: true},
+    {name: 'Paid Voice - Custom Rate', free_users_allowed: false}]});
+  if (lang === 'ja') return ok({voices: [{name: 'Riku - Deep & Calm Male ', free_users_allowed: true}]});  // real data: trailing spaces
+  return Promise.resolve(new Response('{}', {status: 500}));
+};
+1"""
+
+
+def test_auth_hook_keeps_only_elevenlabs_api_token():
     page = load()
-    js(page, "window.presetFilter('Vietnamese'); 1")
-    result = run(page, lambda: voice_list_script("Japanese"), {"voices"})
-    assert result["status"] == "voices"
-    assert result["data"]["library"] == ["Aiko - Calm Narrator"]
+    js(page, FAKE_API)
+    js(page, AUTH_HOOK + ";1")
+    js(page, "fetch('https://api.us.elevenlabs.io/v1/user', {headers: {Authorization: 'Bearer t1'}});"
+             "fetch('https://evil.example/v1/x', {headers: {Authorization: 'Bearer stolen'}});"
+             "fetch('https://api.elevenlabs.io.evil.example/v1/x', {headers: {Authorization: 'Bearer stolen'}}); 1")
+    assert js(page, "JSON.stringify(window.__xiAuth)") == json.dumps(
+        {"api": "https://api.us.elevenlabs.io", "auth": "Bearer t1"}, separators=(",", ":"))
+    assert len(json.loads(js(page, "JSON.stringify(window.requests)"))) == 3  # the page's own calls still go out
+
+
+def test_preload_waits_for_the_page_token():
+    page = load()
+    status = json.loads(js(page, voice_preload_script({"Vietnamese": "vi"}, "r1")))
+    assert status["status"] == "waiting-auth"
+
+
+def test_preload_lists_free_voices_for_every_language():
+    page = load()
+    js(page, FAKE_API + "; window.__xiAuth = {api: 'https://api.us.elevenlabs.io', auth: 'Bearer t1'}; 1")
+    codes = {"Vietnamese": "vi", "Japanese": "ja", "Welsh": "cy"}
+    result = run(page, lambda: voice_preload_script(codes, "r1"), {"preloaded"})
+    assert result["status"] == "preloaded"
+    assert result["data"]["voices"] == {
+        "Vietnamese": {"library": ["Minh Khoi - Natural Storyteller"], "default": []},
+        "Japanese": {"library": ["Riku - Deep & Calm Male"], "default": ["George - Storyteller"]},
+    }
+    assert result["data"]["failed"] == ["Welsh"]  # API error: not cached, kept for a retry
+    requests = json.loads(js(page, "JSON.stringify(window.requests)"))
+    assert all(r["auth"] == "Bearer t1" for r in requests)
+    lists = [r["url"] for r in requests if "/v1/shared-voices" in r["url"]]
+    assert len(lists) == 3 and all("include_custom_rates=false" in u for u in lists)
+
+
+def test_preload_run_id_starts_a_new_round():
+    page = load()
+    js(page, FAKE_API + "; window.__xiAuth = {api: 'https://api.us.elevenlabs.io', auth: 'Bearer t1'}; 1")
+    assert run(page, lambda: voice_preload_script({"Vietnamese": "vi"}, "r1"), {"preloaded"})["status"] == "preloaded"
+    assert run(page, lambda: voice_preload_script({"Vietnamese": "vi"}, "r2"), {"preloaded"})["status"] == "preloaded"
+    assert len([r for r in json.loads(js(page, "JSON.stringify(window.requests)")) if "shared-voices" in r["url"]]) == 2
+
+
+def test_voice_select_clears_remembered_language_filter():
+    # Real app run 2026-12-23: the picker still filtered "Japanese", so a Korean voice
+    # chosen from the preloaded list was never found.
+    page = load()
+    js(page, "window.presetFilter('Japanese'); 1")
+    result = run(page, lambda: voice_select_script("Ninh Đôn – Deep & Warm"), {"voice-done"})
+    assert result["status"] == "voice-done"
+    assert js(page, "document.getElementById('voice').textContent") == "Ninh Đôn – Deep & Warm"

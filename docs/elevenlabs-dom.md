@@ -55,3 +55,15 @@ Dialog chọn giọng **nhớ trạng thái giữa các lần mở** (tab, lọc
 - Mỗi dòng giọng: nút "Use" `aria-label="Select <Tên - mô tả>"`; danh sách tải theo đợt (8 rồi 30 dòng).
 - Không có nút "Auto-select voice" riêng: app hiểu Auto-select = không đổi giọng.
 - Free plan (docs ElevenLabs): dùng được giọng Voice Library trừ giọng có hệ số giá / hạn chế.
+
+## API giọng (đo 2026-12-23) — dùng để tải sẵn giọng
+- Trang gọi API qua `fetch` tới `https://api.us.elevenlabs.io` với header `Authorization: Bearer <JWT>`
+  (không phải token trong `firebaseLocalStorageDb`). App ghi lại header này bằng hook `AUTH_HOOK`
+  (profile script, DocumentCreation, MainWorld), chỉ cho origin `api*.elevenlabs.io`.
+- Không đăng nhập: `shared-voices` chỉ trả 3 giọng ("You must be logged in to fetch more than 3 voices").
+- Picker (Explore, lọc ngôn ngữ + Exclude custom rates) gửi:
+  `/v1/shared-voices?include_custom_rates=false&required_languages=ja&sort=trending&page_size=30&page=0`.
+  Mỗi giọng có `name`, `language`, `free_users_allowed`, `verified_languages`. Tên có thể có khoảng trắng cuối.
+- Giọng mặc định / My voices: `/v1/voices`, mỗi giọng có `verified_languages[].language`.
+- Tải 129 ngôn ngữ (6 luồng, page_size=100): ~18 s. Khoảng 60 ngôn ngữ ít dùng (Lithuanian: 3 giọng,
+  đều không free; Icelandic, Basque: 0) không có giọng free nào.

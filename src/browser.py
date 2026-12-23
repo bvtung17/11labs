@@ -4,10 +4,11 @@ from __future__ import annotations
 import re
 
 from PySide6.QtCore import QObject, Qt
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 import accounts
+from tts_setup import AUTH_HOOK
 
 _profiles: dict[str, QWebEngineProfile] = {}
 
@@ -23,6 +24,12 @@ def profile_for(account_id: str, parent: QObject) -> QWebEngineProfile:
         profile.setPersistentCookiesPolicy(QWebEngineProfile.ForcePersistentCookies)
         # Google refuses OAuth in "embedded" browsers: look like plain Chrome.
         profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
+        hook = QWebEngineScript()  # lets voice_preload_script call the API like the page does
+        hook.setName("xi-auth")
+        hook.setSourceCode(AUTH_HOOK)
+        hook.setInjectionPoint(QWebEngineScript.DocumentCreation)
+        hook.setWorldId(QWebEngineScript.MainWorld)
+        profile.scripts().insert(hook)
         _profiles[account_id] = profile
     return profile
 
