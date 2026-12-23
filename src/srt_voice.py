@@ -1,18 +1,15 @@
-"""Phụ đề SRT → các đoạn văn bản để tạo voice trên ElevenLabs (user, 2026-12-23).
+"""Phụ đề SRT → từng câu để tạo voice trên ElevenLabs (user, 2026-12-23).
 
-Kiểm tra format (khối số thứ tự / thời gian / lời, nhãn [cảm xúc/hành động]), chia
-thành đoạn <= LIMIT ký tự theo nguyên câu phụ đề, đặt tên file mp3, ghép mp3.
+Kiểm tra format (khối số thứ tự / thời gian / lời, nhãn [cảm xúc/hành động]); mỗi câu
+một file mp3 đánh số theo câu (``video_001.mp3``) để hậu kỳ.
 """
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-# The user's cap per generation; the page counts a line break as 1 character.
+# The user's cap per generation (a free account has 10,000 credits).
 LIMIT = 10000
 
 _TIME = r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})"
@@ -29,8 +26,7 @@ class Cue:
 
 @dataclass(frozen=True)
 class Part:
-    first: int  # cue numbers covered
-    last: int
+    index: int  # cue number in the subtitle file
     text: str
     path: Path
 
@@ -75,65 +71,18 @@ def parse_srt(content: str) -> tuple[list[Cue], list[str]]:
     return cues, errors
 
 
-def split_cues(texts: list[str], limit: int = LIMIT) -> list[list[int]]:
-    """Nhóm chỉ số câu liên tiếp, mỗi nhóm nối bằng "\\n" dài <= limit; không cắt giữa câu."""
-    groups: list[list[int]] = []
-    size = 0
-    for i, text in enumerate(texts):
-        if groups and size + 1 + len(text) <= limit:
-            groups[-1].append(i)
-            size += 1 + len(text)
-        else:
-            groups.append([i])
-            size = len(text)
-    return groups
-
-
-def plan_parts(srt: Path, limit: int = LIMIT) -> tuple[list[Part], Path, list[str]]:
-    """(các đoạn cần tạo, file mp3 cuối, lỗi). Mp3 nằm cạnh file phụ đề."""
-    final = srt.with_suffix(".mp3")
+def plan_parts(srt: Path, limit: int = LIMIT) -> tuple[list[Part], list[str]]:
+    """(một đoạn cho mỗi câu, lỗi). Mp3 nằm cạnh file phụ đề, số câu đệm 0 để sắp đúng thứ tự."""
     try:
         content = srt.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError:
-        return [], final, ["File phụ đề không phải UTF-8: lưu lại file dạng UTF-8 rồi chọn lại."]
+        return [], ["File phụ đề không phải UTF-8: lưu lại file dạng UTF-8 rồi chọn lại."]
     except OSError as error:
-        return [], final, [f"Không đọc được file phụ đề: {error}"]
+        return [], [f"Không đọc được file phụ đề: {error}"]
     cues, errors = parse_srt(content)
     errors += [f"Câu {c.index} dài {len(c.text)} ký tự, vượt giới hạn {limit} của một lần tạo: tách câu này trong file phụ đề."
                for c in cues if len(c.text) > limit]
     if errors:
-        return [], final, errors
-    groups = split_cues([c.text for c in cues], limit)
-    parts = []
-    for n, group in enumerate(groups, 1):
-        first, last = cues[group[0]].index, cues[group[-1]].index
-        path = final if len(groups) == 1 else srt.with_name(f"{srt.stem}_part{n:02d}_{first}-{last}.mp3")
-        parts.append(Part(first, last, "\n".join(cues[i].text for i in group), path))
-    return parts, final, []
-
-
-def _id3_size(data: bytes) -> int:
-    if data[:3] != b"ID3" or len(data) < 10:
-        return 0
-    body = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9]
-    return 10 + body + (10 if data[5] & 0x10 else 0)
-
-
-def merge_mp3(parts: list[Path], out: Path) -> None:
-    """Ghép mp3 cùng định dạng: ffmpeg (sửa thời lượng) nếu có, không thì nối frame."""
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg:
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as listing:
-            for part in parts:
-                listing.write("file '" + str(part.resolve()).replace("'", "'\\''") + "'\n")
-        try:
-            subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing.name,
-                            "-c", "copy", str(out)], check=True, capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        finally:
-            Path(listing.name).unlink(missing_ok=True)
-        return
-    with open(out, "wb") as target:
-        for n, part in enumerate(parts):
-            data = part.read_bytes()
-            target.write(data if n == 0 else data[_id3_size(data):])
+        return [], errors
+    width = max(3, len(str(len(cues))))
+    return [Part(c.index, c.text, srt.with_name(f"{srt.stem}_{c.index:0{width}d}.mp3")) for c in cues], []

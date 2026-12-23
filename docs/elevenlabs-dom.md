@@ -80,3 +80,6 @@ Dialog chọn giọng **nhớ trạng thái giữa các lần mở** (tab, lọc
   has been temporarily disabled ..." (không trừ credit). Gặp 2026-12-23 trên máy này cho tài khoản free.
 - History: `GET /v1/history?page_size=20` (200, `history[].history_item_id`), audio:
   `GET /v1/history/{id}/audio` (theo tài liệu API; chưa đo được vì chưa tạo thành công lần nào).
+- Credit: `GET /v1/user/subscription` → `character_limit` (free: 10000), `character_count` (đã dùng),
+  `next_character_count_reset_unix`. Còn lại = limit - count. Thông báo lỗi hết credit trên trang chưa đo được
+  (dự kiến theo API: "This request exceeds your quota ..." / quota_exceeded).

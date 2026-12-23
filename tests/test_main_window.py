@@ -334,12 +334,12 @@ SRT = "1\n00:00:01,000 --> 00:00:02,000\n[whispers] Xin chào.\n\n2\n00:00:02,50
 
 class FakeJob(QObject):
     progress = Signal(str)
-    finished = Signal(bool, str)
+    finished = Signal(str, str)
     made = []
 
-    def __init__(self, page, parts, final, parent=None, **kwargs):
+    def __init__(self, page, parts, parent=None, **kwargs):
         super().__init__(parent)
-        self.parts, self.final, self.started, self.stopped = parts, final, False, False
+        self.page, self.parts, self.started, self.stopped = page, parts, False, False
         FakeJob.made.append(self)
 
     def start(self):
@@ -383,15 +383,15 @@ def test_subtitle_confirmed_applies_settings_then_starts_job(srt_window):
     window, srt = srt_window
     _pick_language(window, "Vietnamese")
     window.start_srt(srt)
-    assert "2 câu" in window.asked[0] and "1 đoạn" in window.asked[0] and "video.mp3" in window.asked[0]
+    assert "2 câu" in window.asked[0] and "video_001.mp3" in window.asked[0]
     assert window.applied == [1] and FakeJob.made == []  # settings first
     window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})  # Auto-select: no voice step
     job = FakeJob.made[0]
-    assert job.started and job.final == srt.with_suffix(".mp3")
-    assert job.parts[0].text == "[whispers] Xin chào.\nHẹn gặp lại."
+    assert job.started and [p.text for p in job.parts] == ["[whispers] Xin chào.", "Hẹn gặp lại."]
+    assert [p.path for p in job.parts] == [srt.with_name("video_001.mp3"), srt.with_name("video_002.mp3")]
     assert window.srt_button.text() == "Dừng tạo voice" and not window.apply_button.isEnabled()
-    job.finished.emit(True, "Đã tạo video.mp3")
-    assert "Đã tạo" in window.status_label.text() and window.srt_button.text() == "Tạo voice từ phụ đề…"
+    job.finished.emit("done", "Đã đủ 2 file mp3")
+    assert "Đã đủ" in window.status_label.text() and window.srt_button.text() == "Tạo voice từ phụ đề…"
     assert window.apply_button.isEnabled()
 
 
@@ -427,3 +427,44 @@ def test_srt_button_stops_running_job(srt_window):
     window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
     window.srt_button.click()  # now "Dừng tạo voice"
     assert FakeJob.made[0].stopped
+
+
+def _running_job(window, srt):
+    _pick_language(window, "Vietnamese")
+    window.start_srt(srt)
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
+    return FakeJob.made[-1]
+
+
+def test_out_of_credits_switches_to_next_account_and_resumes(srt_window):
+    window, srt = srt_window
+    job = _running_job(window, srt)
+    assert window.combo.currentText() == "one@x.com"
+    first_page = window.page
+    job.finished.emit("quota", "câu 2: Hết credit: còn 0, câu này cần 12.")
+    # Next configured account, same subtitle, same settings: nothing to choose again.
+    assert window.combo.currentText() == "two@x.com" and window.page is not first_page
+    assert "one@x.com" in window.status_label.text() and "two@x.com" in window.status_label.text()
+    assert window.lang_combo.currentData() == "Vietnamese"
+    assert window.srt_button.text() == "Dừng tạo voice"  # still busy while the next account signs in
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})  # auto-apply after sign-in
+    resumed = FakeJob.made[-1]
+    assert resumed is not job and resumed.started and resumed.page is window.page
+    assert resumed.parts == job.parts  # cues with an mp3 already are skipped by the job itself
+
+
+def test_out_of_credits_on_every_account_stops(srt_window):
+    window, srt = srt_window
+    _running_job(window, srt).finished.emit("quota", "câu 2: hết credit")
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
+    FakeJob.made[-1].finished.emit("quota", "câu 5: hết credit")
+    assert window.combo.currentText() == "two@x.com"  # no account left to try
+    assert "Hết credit ở tất cả 2 tài khoản" in window.status_label.text()
+    assert window._srt_plan is None and window.srt_button.text() == "Tạo voice từ phụ đề…"
+
+
+def test_manual_account_switch_cancels_subtitle_job(srt_window):
+    window, srt = srt_window
+    job = _running_job(window, srt)
+    window.combo.setCurrentIndex(1)
+    assert job.stopped and window._srt_plan is None

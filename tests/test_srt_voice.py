@@ -1,5 +1,3 @@
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -7,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from srt_voice import Part, merge_mp3, parse_srt, plan_parts, split_cues
+from srt_voice import Part, parse_srt, plan_parts
 
 GOOD = """1
 00:00:01,000 --> 00:00:03,500
@@ -62,74 +60,34 @@ def test_errors_name_the_cue():
                       "\"[warmly Nhưng đừng vội trách bản thân. Không ai sinh ra đã hoàn hảo.\""]
 
 
-def test_split_keeps_whole_cues_and_breaks_before_the_overflowing_one():
-    # The user's example, scaled down: cues 1..3 fill the limit, cue 4 would overflow.
-    texts = ["a" * 9, "b" * 9, "c" * 9, "d" * 5, "e" * 9]  # joined with "\n": 9+1+9+1+9 = 29
-    assert split_cues(texts, limit=29) == [[0, 1, 2], [3, 4]]
-    assert split_cues(texts, limit=1000) == [[0, 1, 2, 3, 4]]
-    assert split_cues(texts, limit=28) == [[0, 1], [2, 3, 4]]  # 9+1+9 | 9+1+5+1+9
-
-
-def test_split_counts_line_breaks_like_elevenlabs():
-    assert split_cues(["a" * 5, "b" * 5], limit=10) == [[0], [1]]  # 5 + 1 + 5 = 11
-    assert split_cues(["a" * 5, "b" * 4], limit=10) == [[0, 1]]
-
-
-def test_plan_single_part_uses_the_subtitle_name(tmp_path):
+def test_plan_one_part_per_cue_numbered_like_the_subtitle(tmp_path):
     srt = tmp_path / "video.srt"
     srt.write_text(GOOD, encoding="utf-8")
-    parts, final, errors = plan_parts(srt)
-    assert errors == [] and final == tmp_path / "video.mp3"
-    assert parts == [Part(1, 3, "[whispers] Và điều đáng sợ nhất là...\n[long pause]\n"
-                                "[warmly] Nhưng đừng vội trách bản thân. Không ai sinh ra đã hoàn hảo.",
-                          tmp_path / "video.mp3")]
+    parts, errors = plan_parts(srt)
+    assert errors == []
+    assert parts == [
+        Part(1, "[whispers] Và điều đáng sợ nhất là...", tmp_path / "video_001.mp3"),
+        Part(2, "[long pause]", tmp_path / "video_002.mp3"),
+        Part(3, "[warmly] Nhưng đừng vội trách bản thân. Không ai sinh ra đã hoàn hảo.", tmp_path / "video_003.mp3"),
+    ]
 
 
-def test_plan_many_parts_named_after_their_cues(tmp_path):
+def test_plan_numbers_wide_enough_to_sort(tmp_path):
+    srt = tmp_path / "long.srt"
+    srt.write_text("\n\n".join(f"{i}\n00:00:01,000 --> 00:00:02,000\nCâu {i}." for i in range(1, 1201)), encoding="utf-8")
+    parts, errors = plan_parts(srt)
+    assert errors == [] and parts[0].path.name == "long_0001.mp3" and parts[-1].path.name == "long_1200.mp3"
+
+
+def test_plan_rejects_a_cue_longer_than_one_generation(tmp_path):
     srt = tmp_path / "video.srt"
     srt.write_text(GOOD, encoding="utf-8")
-    parts, final, errors = plan_parts(srt, limit=70)
-    assert errors == [] and final == tmp_path / "video.mp3"
-    assert [(p.first, p.last, p.path.name) for p in parts] == [
-        (1, 2, "video_part01_1-2.mp3"), (3, 3, "video_part02_3-3.mp3")]
-    assert all(len(p.text) <= 70 for p in parts)
-
-
-def test_plan_rejects_a_cue_longer_than_the_limit(tmp_path):
-    srt = tmp_path / "video.srt"
-    srt.write_text(GOOD, encoding="utf-8")
-    parts, _, errors = plan_parts(srt, limit=40)
+    parts, errors = plan_parts(srt, limit=40)
     assert parts == [] and errors == ["Câu 3 dài 69 ký tự, vượt giới hạn 40 của một lần tạo: tách câu này trong file phụ đề."]
 
 
 def test_plan_reports_unreadable_file(tmp_path):
     bad = tmp_path / "bad.srt"
     bad.write_bytes(b"\xff\xfe\x00broken")
-    parts, _, errors = plan_parts(bad)
+    parts, errors = plan_parts(bad)
     assert parts == [] and errors and "UTF-8" in errors[0]
-
-
-def test_merge_without_ffmpeg_joins_frames_and_drops_later_id3(tmp_path, monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    id3 = b"ID3\x04\x00\x00\x00\x00\x00\x05" + b"TAGXX"  # 10-byte header + 5-byte body
-    a, b = tmp_path / "a.mp3", tmp_path / "b.mp3"
-    a.write_bytes(id3 + b"\xff\xfbAAAA")
-    b.write_bytes(id3 + b"\xff\xfbBBBB")
-    out = tmp_path / "out.mp3"
-    merge_mp3([a, b], out)
-    assert out.read_bytes() == id3 + b"\xff\xfbAAAA" + b"\xff\xfbBBBB"
-
-
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_merge_with_ffmpeg_keeps_total_duration(tmp_path):
-    parts = []
-    for i, seconds in enumerate((1, 2)):
-        part = tmp_path / f"p{i}.mp3"
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
-                        "-ar", "44100", "-b:a", "128k", str(part)], check=True)
-        parts.append(part)
-    out = tmp_path / "out.mp3"
-    merge_mp3(parts, out)
-    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
-                           capture_output=True, text=True, check=True)
-    assert abs(float(probe.stdout) - 3.0) < 0.15

@@ -33,11 +33,12 @@ from tts_setup import (
     LANGUAGE_CODES, LANGUAGES, PRESETS, TTS_URL, StepRunner, is_tts_url, settings_script,
     voice_preload_script, voice_select_script,
 )
-from voice_job import VoiceJob
+from voice_job import DONE, QUOTA, VoiceJob
 
 MANUAL_PROFILE = "manual"  # no account in config: sign in by hand on this profile
 AUTO_VOICE = "Auto-select (ElevenLabs tự chọn giọng)"
 SRT_IDLE = "Tạo voice từ phụ đề…"
+SRT_BUSY = "Dừng tạo voice"
 _TTS_PROGRESS = {
     "loading": "đang chờ trang Text to Speech tải",
     "panel-opening": "đang mở bảng Settings",
@@ -66,7 +67,8 @@ class MainWindow(QMainWindow):
         self._apply_pending = False  # apply TTS settings once the TTS page shows
         self._preloader: StepRunner | None = None  # set = this page's voice lists done or loading
         self._auto_tts_done = False  # after sign-in, go to TTS once per opened account
-        self._srt_plan: tuple | None = None  # (parts, final mp3): starts once the settings are applied
+        self._srt_plan: list | None = None  # cues to voice: the job starts once the settings are applied
+        self._srt_tried: set[str] = set()  # accounts used for this subtitle (out of credits: next one)
         self._voice_job: VoiceJob | None = None
 
         self.combo = QComboBox()
@@ -285,7 +287,9 @@ class MainWindow(QMainWindow):
 
     def _tts_failed(self, status: str, data: dict, what: str = "không tự hoàn tất được") -> None:
         note = " Chưa tạo voice từ phụ đề." if self._srt_plan is not None else ""
-        self._srt_plan = None
+        if self._srt_plan is not None:
+            self._srt_plan = None
+            self._srt_idle()
         if status == "left-page":
             self._set_status("Text to Speech: đã rời trang, dừng cấu hình." + note)
             return
@@ -293,51 +297,86 @@ class MainWindow(QMainWindow):
 
     # -- text to speech: voice from subtitles --------------------------------
     def choose_srt(self) -> None:
-        if self._voice_job is not None:
-            self._voice_job.stop()
+        if self._voice_job is not None or self._srt_plan is not None:  # "Dừng tạo voice"
+            self._srt_plan = None
+            if self._voice_job is not None:
+                self._voice_job.stop()
+            else:
+                self._srt_idle()
+                self._set_status("Tạo voice: đã dừng.")
             return
         path, _ = QFileDialog.getOpenFileName(self, "Chọn file phụ đề", "", "Phụ đề SRT (*.srt)")
         if path:
             self.start_srt(Path(path))
 
     def start_srt(self, srt: Path) -> None:
-        parts, final, errors = plan_parts(srt)
+        parts, errors = plan_parts(srt)
         if errors:
             shown = "\n".join(errors[:15]) + (f"\n… và {len(errors) - 15} lỗi khác." if len(errors) > 15 else "")
             self._warn(f"File phụ đề chưa hợp lệ, chưa tạo voice:\n\n{shown}")
             return
-        cues = parts[-1].last
-        characters = sum(len(part.text) for part in parts)
+        todo = [part for part in parts if not part.path.exists()]
+        characters = sum(len(part.text) for part in todo)
+        skipped = f" ({len(parts) - len(todo)} câu đã có mp3, bỏ qua)" if len(todo) < len(parts) else ""
         if not self._confirm(
-            f"{srt.name}: {cues} câu, {characters:,} ký tự → {len(parts)} đoạn (mỗi đoạn <= 10.000 ký tự).\n"
+            f"{srt.name}: {len(parts)} câu → mỗi câu một file mp3{skipped}:\n"
+            f"{parts[0].path.name} … {parts[-1].path.name} trong {srt.parent}\n"
             f"Ngôn ngữ {self.lang_combo.currentData()}, giọng: {self.voice_combo.currentText()}.\n"
-            f"Mp3 lưu tại: {final}\n\nTạo voice (dùng khoảng {characters:,} credits)?"
+            f"Cần khoảng {characters:,} credits; hết credit sẽ tự chuyển sang tài khoản khác trong config.\n\n"
+            "Tạo voice?"
         ):
             return
-        self._srt_plan = (parts, final)
+        self._srt_plan = parts
+        self._srt_tried = {self._current_id}
+        self.srt_button.setText(SRT_BUSY)
         self.apply_tts()  # the job starts once language, preset and voice are set
 
     def _start_voice_job(self) -> None:
         if self._srt_plan is None:
             return
-        parts, final = self._srt_plan
-        self._srt_plan = None
+        parts, self._srt_plan = self._srt_plan, None
         if self._runner is not None:
             self._runner.stop()
-        self._voice_job = VoiceJob(self.page, parts, final, self)
+        self._voice_job = VoiceJob(self.page, parts, self)
         self._voice_job.progress.connect(lambda text: self._set_status(f"Tạo voice: {text}"))
-        self._voice_job.finished.connect(self._on_voice_job_done)
-        self.srt_button.setText("Dừng tạo voice")
+        self._voice_job.finished.connect(lambda status, message, p=parts: self._on_voice_job_done(status, message, p))
+        self.srt_button.setText(SRT_BUSY)
         self.apply_button.setEnabled(False)  # the voice picker would get in the job's way
         self._voice_job.start()
 
-    def _on_voice_job_done(self, ok: bool, message: str) -> None:
+    def _on_voice_job_done(self, status: str, message: str, parts: list) -> None:
         if self._voice_job is not None:
             self._voice_job.deleteLater()
         self._voice_job = None
+        if status == QUOTA and self._switch_account_for(parts, message):
+            return
+        self._srt_idle()
+        if status == QUOTA:
+            self._set_status(f"Tạo voice dừng: Hết credit ở tất cả {len(self._srt_tried)} tài khoản ({message}). "
+                             "Thêm tài khoản rồi chọn lại phụ đề: câu đã có mp3 được bỏ qua.")
+        else:
+            self._set_status(f"Tạo voice: {message}" if status == DONE else f"Tạo voice dừng: {message}")
+
+    def _switch_account_for(self, parts: list, reason: str) -> bool:
+        """Hết credit: mở tài khoản kế tiếp chưa dùng (theo thứ tự config), tạo tiếp sau khi đăng nhập."""
+        ids = [account.account_id for account in self.accounts]
+        start = ids.index(self._current_id) + 1 if self._current_id in ids else 0
+        nxt = next((ids[(start + i) % len(ids)] for i in range(len(ids))
+                    if ids[(start + i) % len(ids)] not in self._srt_tried), None)
+        if nxt is None:
+            return False
+        old = self._credentials(self._current_id)[0]
+        self._srt_tried.add(nxt)
+        self.combo.setCurrentIndex(ids.index(nxt))  # opens its page: sign-in, then the saved settings
+        self._srt_plan = parts  # after the switch (opening a page drops any plan); same cues, done ones skipped
+        self.srt_button.setText(SRT_BUSY)
+        self._set_status(f"Tạo voice: {old} hết credit ({reason}). Chuyển sang {self._credentials(nxt)[0]}, "
+                         "tạo tiếp sau khi đăng nhập…")
+        return True
+
+    def _srt_idle(self) -> None:
         self.srt_button.setText(SRT_IDLE)
         self.apply_button.setEnabled(self.lang_combo.currentData() is not None)
-        self._set_status(f"Tạo voice: {message}" if ok else f"Tạo voice dừng: {message}")
 
     def _confirm(self, text: str) -> bool:
         return QMessageBox.question(self, "Tạo voice từ phụ đề", text) == QMessageBox.Yes
@@ -410,7 +449,9 @@ class MainWindow(QMainWindow):
             self._preloader = None  # new page: load again once signed in (its own voices)
         self._apply_pending = False
         self._auto_tts_done = False
-        self._srt_plan = None
+        if self._srt_plan is not None:
+            self._srt_plan = None
+            self._srt_idle()
         if self._voice_job is not None:
             self._voice_job.stop()  # its page goes away
         if self.autofill is not None:

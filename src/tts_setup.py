@@ -259,17 +259,23 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
     Đo 2026-12-23: ô soạn là TipTap (.ProseMirror, ``editor.getJSON()``), dán = sự kiện paste
     (xuống dòng thành hardBreak, trang đếm 1 ký tự); free tier có thể bị chặn bằng hộp thoại
     "Unusual activity detected". Audio lấy qua API History (cùng token với AUTH_HOOK).
+    Hết credit -> {"status": "quota"}: kiểm trước bằng /v1/user/subscription (character_limit -
+    character_count, đo 2026-12-23) và bắt thông báo lỗi quota trên trang (chưa đo được).
     """
     return _script(r"""
   const block = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')]
     .find((d) => /unusual activity|free tier usage/i.test(txt(d)));
   if (block) return {status: 'blocked', message: txt(block).slice(0, 400)};
+  const quota = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=alert],[role=status],[data-sonner-toast]')]
+    .find((d) => /exceeds your quota|quota.exceeded|not enough credits|insufficient credits|out of credits/i.test(txt(d)));
+  if (quota) return {status: 'quota', message: txt(quota).slice(0, 400)};
   const ed = document.querySelector('.ProseMirror[contenteditable=true]');
   if (!ed || !ed.editor) return {status: 'loading'};
   const auth = window.__xiAuth;
   if (!auth) return {status: 'waiting-auth'};
   let job = window.__xiGen;
   if (!job || job.runId !== runId) job = window.__xiGen = {runId, phase: 'fill'};
+  if (job.quota) return {status: 'quota', message: job.quota};
   const api = (path) => fetch(auth.api + path, {headers: {Authorization: auth.auth}})
     .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r; });
   const content = () => (ed.editor.getJSON().content || []).map((node) => (node.content || [])
@@ -296,9 +302,13 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
       return {status: 'pasting'};
     }
   }
-  if (job.phase === 'snapshot') {  // History before generating: the new item is ours
+  if (job.phase === 'snapshot') {  // History before generating (the new item is ours) + credits left
     if (!job.busy) { job.busy = true;
-      history().then((items) => { job.before = items.map((h) => h.history_item_id); job.phase = 'generate'; })
+      history().then((items) => { job.before = items.map((h) => h.history_item_id);
+        return api('/v1/user/subscription').then((r) => r.json()); })
+        .then((sub) => { const left = sub.character_limit - sub.character_count;
+          if (left < text.length) job.quota = `Hết credit: còn ${left}, câu này cần ${text.length}.`;
+          else job.phase = 'generate'; })
         .catch((e) => { job.error = String(e); }).finally(() => { job.busy = false; }); }
     return {status: job.error ? 'api-error' : 'preparing', error: job.error};
   }

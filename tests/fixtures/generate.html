@@ -14,6 +14,8 @@
 window.content = '';  // text with "\n" = hardBreak
 window.generated = [];
 window.history_ = [{history_item_id: 'h0', text: 'older'}];
+window.credits = {used: 0, limit: 10000};  // /v1/user/subscription (measured: character_count / character_limit)
+// window.quotaError: the subscription looks fine but generating fails with the quota message.
 window.__xiAuth = {api: 'https://api.us.elevenlabs.io', auth: 'Bearer t1'};
 const ed = document.getElementById('ed');
 const draw = () => { document.getElementById('speaker').textContent = window.content; };
@@ -29,8 +31,14 @@ gen.addEventListener('click', () => {
     d.textContent = 'Unusual activity detected. Free tier usage has been temporarily disabled due to unusual activity';
     document.body.appendChild(d); return;
   }
-  gen.disabled = true;
   const text = window.content;
+  if (window.quotaError || window.credits.used + text.length > window.credits.limit) {
+    const d = document.createElement('div'); d.setAttribute('role', 'alert');
+    d.textContent = 'This request exceeds your quota of 10000. You have 3 credits remaining, while 12 credits are required for this request.';
+    document.body.appendChild(d); return;
+  }
+  gen.disabled = true;
+  window.credits.used += text.length;
   setTimeout(() => {
     window.generated.push(text);
     window.history_.unshift({history_item_id: 'h' + window.generated.length, text});
@@ -41,6 +49,8 @@ window.fetch = (url, init) => {
   const u = new URL(String(url));
   if (new Headers((init && init.headers) || {}).get('authorization') !== 'Bearer t1')
     return Promise.resolve(new Response('{}', {status: 401}));
+  if (u.pathname === '/v1/user/subscription') return Promise.resolve(new Response(JSON.stringify(
+    {tier: 'free', character_count: window.credits.used, character_limit: window.credits.limit}), {status: 200}));
   if (u.pathname === '/v1/history')
     return Promise.resolve(new Response(JSON.stringify({history: window.history_.slice(0, 20)}), {status: 200}));
   const m = u.pathname.match(/^\/v1\/history\/([^/]+)\/audio$/);
