@@ -252,6 +252,85 @@ def voice_select_script(name: str) -> str:
 """, name=name)
 
 
+def generate_script(text: str, filename: str, run_id: str) -> str:
+    """Một đoạn: xóa ô văn bản, dán ``text``, bấm Generate speech, chờ bản ghi History mới
+    rồi tải audio về với tên ``filename`` (QtWebEngine phát downloadRequested).
+
+    Đo 2026-12-23: ô soạn là TipTap (.ProseMirror, ``editor.getJSON()``), dán = sự kiện paste
+    (xuống dòng thành hardBreak, trang đếm 1 ký tự); free tier có thể bị chặn bằng hộp thoại
+    "Unusual activity detected". Audio lấy qua API History (cùng token với AUTH_HOOK).
+    """
+    return _script(r"""
+  const block = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')]
+    .find((d) => /unusual activity|free tier usage/i.test(txt(d)));
+  if (block) return {status: 'blocked', message: txt(block).slice(0, 400)};
+  const ed = document.querySelector('.ProseMirror[contenteditable=true]');
+  if (!ed || !ed.editor) return {status: 'loading'};
+  const auth = window.__xiAuth;
+  if (!auth) return {status: 'waiting-auth'};
+  let job = window.__xiGen;
+  if (!job || job.runId !== runId) job = window.__xiGen = {runId, phase: 'fill'};
+  const api = (path) => fetch(auth.api + path, {headers: {Authorization: auth.auth}})
+    .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r; });
+  const content = () => (ed.editor.getJSON().content || []).map((node) => (node.content || [])
+    .map((n) => n.type === 'hardBreak' ? '\n' : (n.text || '')).join('')).join('\n');
+  const history = () => api('/v1/history?page_size=20').then((r) => r.json()).then((d) => d.history || []);
+  const generate = document.querySelector('[data-testid="tts-generate"]');
+  if (job.phase === 'fill') {
+    const now = content();
+    if (now === text) { job.phase = 'snapshot'; }
+    else if (now) {
+      const clear = [...document.querySelectorAll('button[aria-label="Clear text"]')].find(vis);
+      if (!clear) return {status: 'clear-missing'};
+      press(clear);
+      return {status: 'clearing'};
+    } else {
+      job.pastes = (job.pastes || 0) + 1;
+      if (job.pastes > 3) return {status: 'paste-mismatch', editor: now.slice(0, 200)};
+      ed.focus();
+      const target = ed.querySelector('[data-node-view-content-react]') || ed;
+      const range = document.createRange(); range.selectNodeContents(target); range.collapse(false);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      const data = new DataTransfer(); data.setData('text/plain', text);
+      ed.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+      return {status: 'pasting'};
+    }
+  }
+  if (job.phase === 'snapshot') {  // History before generating: the new item is ours
+    if (!job.busy) { job.busy = true;
+      history().then((items) => { job.before = items.map((h) => h.history_item_id); job.phase = 'generate'; })
+        .catch((e) => { job.error = String(e); }).finally(() => { job.busy = false; }); }
+    return {status: job.error ? 'api-error' : 'preparing', error: job.error};
+  }
+  if (job.phase === 'generate') {
+    if (!generate || generate.disabled) return {status: 'loading'};
+    press(generate);
+    job.phase = 'waiting'; job.polled = 0;
+    return {status: 'generating'};
+  }
+  if (job.phase === 'waiting') {
+    if (!job.busy && Date.now() - job.polled > 2500 && !(generate && generate.disabled)) {
+      job.busy = true; job.polled = Date.now();
+      history().then((items) => { const fresh = items.find((h) => !job.before.includes(h.history_item_id));
+        if (fresh) { job.item = fresh.history_item_id; job.phase = 'download'; } })
+        .catch(() => {}).finally(() => { job.busy = false; });
+    }
+    return {status: 'generating'};
+  }
+  if (job.phase === 'download') {
+    if (!job.busy) { job.busy = true;
+      api('/v1/history/' + job.item + '/audio').then((r) => r.blob()).then((blob) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        job.phase = 'done';
+      }).catch((e) => { job.error = String(e); }).finally(() => { job.busy = false; }); }
+    return {status: 'downloading', error: job.error};
+  }
+  return {status: 'download-started', item: job.item};
+""", text=text, filename=filename, runId=run_id)
+
+
 class StepRunner(QObject):
     """Chạy ``script()`` mỗi ``retry_ms`` tới khi trạng thái thuộc ``done``, khi trang còn
     thỏa ``on_page`` (mặc định: trang Text to Speech)."""

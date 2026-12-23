@@ -67,3 +67,16 @@ Dialog chọn giọng **nhớ trạng thái giữa các lần mở** (tab, lọc
 - Giọng mặc định / My voices: `/v1/voices`, mỗi giọng có `verified_languages[].language`.
 - Tải 129 ngôn ngữ (6 luồng, page_size=100): ~18 s. Khoảng 60 ngôn ngữ ít dùng (Lithuanian: 3 giọng,
   đều không free; Icelandic, Basque: 0) không có giọng free nào.
+
+## Ô soạn + Generate (đo 2026-12-23) — tạo voice từ phụ đề
+- Ô soạn: TipTap `.ProseMirror[contenteditable=true][role=textbox]`, có `element.editor` (TipTap);
+  `editor.getJSON()` = `doc > dialogueNode{voiceId} > text | hardBreak`. Không có `<p>`: chữ nằm trong
+  `[data-node-view-content-react]` của dialogueNode.
+- Dán: đặt caret cuối node đó rồi phát `ClipboardEvent('paste')` với `text/plain`: trang tự chèn,
+  mỗi `\n` thành hardBreak, nhãn `[whispers]` giữ nguyên. Bộ đếm trang tính hardBreak = 1 ký tự.
+  Dán chèn tại caret (không thay thế): xóa trước bằng `button[aria-label="Clear text"]`.
+- Nút tạo: `button[data-testid=tts-generate]` (aria-label "Generate speech Ctrl+Enter"), chỉ hiện khi có chữ.
+- Free tier có thể bị chặn theo IP: bấm Generate → `[role=dialog]` "Unusual activity detected ... Free tier usage
+  has been temporarily disabled ..." (không trừ credit). Gặp 2026-12-23 trên máy này cho tài khoản free.
+- History: `GET /v1/history?page_size=20` (200, `history[].history_item_id`), audio:
+  `GET /v1/history/{id}/audio` (theo tài liệu API; chưa đo được vì chưa tạo thành công lần nào).

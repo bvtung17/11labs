@@ -327,3 +327,103 @@ def test_auto_apply_after_sign_in_survives_synchronous_url_change(config, monkey
     monkeypatch.setattr(window, "_run", lambda script, done, on_finished: runs.append(done))
     window._refresh_signed_in(current[0])
     assert runs == [{"settings-done"}]
+
+
+SRT = "1\n00:00:01,000 --> 00:00:02,000\n[whispers] Xin chào.\n\n2\n00:00:02,500 --> 00:00:04,000\nHẹn gặp lại.\n"
+
+
+class FakeJob(QObject):
+    progress = Signal(str)
+    finished = Signal(bool, str)
+    made = []
+
+    def __init__(self, page, parts, final, parent=None, **kwargs):
+        super().__init__(parent)
+        self.parts, self.final, self.started, self.stopped = parts, final, False, False
+        FakeJob.made.append(self)
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+
+@pytest.fixture
+def srt_window(config, tmp_path, monkeypatch):
+    monkeypatch.setattr(main_window, "VoiceJob", FakeJob)
+    FakeJob.made = []
+    window = make(config)
+    srt = tmp_path / "video.srt"
+    srt.write_text(SRT, encoding="utf-8")
+    window.asked, window.warned, window.applied = [], [], []
+    monkeypatch.setattr(window, "_confirm", lambda text: window.asked.append(text) or True)
+    monkeypatch.setattr(window, "_warn", lambda text: window.warned.append(text))
+    monkeypatch.setattr(window, "apply_tts", lambda: window.applied.append(1))
+    return window, srt
+
+
+def test_srt_button_needs_target_language(config):
+    window = make(config)
+    assert not window.srt_button.isEnabled()
+    _pick_language(window, "Vietnamese")
+    assert window.srt_button.isEnabled()
+
+
+def test_invalid_subtitle_lists_errors_and_does_nothing(srt_window):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    srt.write_text(SRT.replace("[whispers]", "[whispers"), encoding="utf-8")
+    window.start_srt(srt)
+    assert window.warned and "Câu 1" in window.warned[0]
+    assert window.asked == [] and window.applied == [] and FakeJob.made == []
+
+
+def test_subtitle_confirmed_applies_settings_then_starts_job(srt_window):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    window.start_srt(srt)
+    assert "2 câu" in window.asked[0] and "1 đoạn" in window.asked[0] and "video.mp3" in window.asked[0]
+    assert window.applied == [1] and FakeJob.made == []  # settings first
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})  # Auto-select: no voice step
+    job = FakeJob.made[0]
+    assert job.started and job.final == srt.with_suffix(".mp3")
+    assert job.parts[0].text == "[whispers] Xin chào.\nHẹn gặp lại."
+    assert window.srt_button.text() == "Dừng tạo voice" and not window.apply_button.isEnabled()
+    job.finished.emit(True, "Đã tạo video.mp3")
+    assert "Đã tạo" in window.status_label.text() and window.srt_button.text() == "Tạo voice từ phụ đề…"
+    assert window.apply_button.isEnabled()
+
+
+def test_subtitle_job_starts_after_voice_is_selected(srt_window):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    window.start_srt(srt)
+    window._on_voice_selected("voice-done", {}, "base", "Minh Khoi")
+    assert FakeJob.made and FakeJob.made[0].started
+
+
+def test_subtitle_declined_does_nothing(srt_window, monkeypatch):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    monkeypatch.setattr(window, "_confirm", lambda text: False)
+    window.start_srt(srt)
+    assert window.applied == [] and window._srt_plan is None
+
+
+def test_failed_settings_cancel_subtitle_job(srt_window):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    window.start_srt(srt)
+    window._on_settings("failed", {"last": "loading"})
+    assert window._srt_plan is None and FakeJob.made == []
+    assert "Chưa tạo voice" in window.status_label.text()
+
+
+def test_srt_button_stops_running_job(srt_window):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    window.start_srt(srt)
+    window._on_settings("settings-done", {"model": "Eleven v4", "effects": []})
+    window.srt_button.click()  # now "Dừng tạo voice"
+    assert FakeJob.made[0].stopped

@@ -10,6 +10,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -26,14 +27,17 @@ from accounts import (
 from accounts_dialog import AccountsDialog
 from browser import BrowserPage, profile_for
 from elevenlabs_login import APP_URL, SIGNIN_URL, STATUS_SIGNED_IN, LoginAutofill, is_signed_in_url
+from srt_voice import plan_parts
 from totp import totp
 from tts_setup import (
     LANGUAGE_CODES, LANGUAGES, PRESETS, TTS_URL, StepRunner, is_tts_url, settings_script,
     voice_preload_script, voice_select_script,
 )
+from voice_job import VoiceJob
 
 MANUAL_PROFILE = "manual"  # no account in config: sign in by hand on this profile
 AUTO_VOICE = "Auto-select (ElevenLabs tự chọn giọng)"
+SRT_IDLE = "Tạo voice từ phụ đề…"
 _TTS_PROGRESS = {
     "loading": "đang chờ trang Text to Speech tải",
     "panel-opening": "đang mở bảng Settings",
@@ -62,6 +66,8 @@ class MainWindow(QMainWindow):
         self._apply_pending = False  # apply TTS settings once the TTS page shows
         self._preloader: StepRunner | None = None  # set = this page's voice lists done or loading
         self._auto_tts_done = False  # after sign-in, go to TTS once per opened account
+        self._srt_plan: tuple | None = None  # (parts, final mp3): starts once the settings are applied
+        self._voice_job: VoiceJob | None = None
 
         self.combo = QComboBox()
         self.combo.setMinimumWidth(260)
@@ -117,6 +123,9 @@ class MainWindow(QMainWindow):
             "Tải lại giọng miễn phí của mọi ngôn ngữ từ ElevenLabs (tự chạy sau khi đăng nhập).")
         self.apply_button = QPushButton("Áp dụng")
         self.apply_button.setToolTip("Mở Text to Speech và đặt ngôn ngữ, Stability, Similarity, giọng.")
+        self.srt_button = QPushButton(SRT_IDLE)
+        self.srt_button.setToolTip("Chọn file .srt: kiểm tra, chia đoạn <= 10.000 ký tự, tạo voice từng đoạn, "
+                                   "tải mp3 về cạnh file phụ đề rồi ghép.")
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Text to Speech — Ngôn ngữ đích:"))
         bar.addWidget(self.lang_combo)
@@ -126,6 +135,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.voice_combo, 1)
         bar.addWidget(self.load_voices_button)
         bar.addWidget(self.apply_button)
+        bar.addWidget(self.srt_button)
         return bar
 
     def _restore_tts(self) -> None:
@@ -140,6 +150,7 @@ class MainWindow(QMainWindow):
         self.voice_combo.currentIndexChanged.connect(lambda _i: self._save_tts())
         self.load_voices_button.clicked.connect(lambda: self.preload_voices())
         self.apply_button.clicked.connect(self.apply_tts)
+        self.srt_button.clicked.connect(self.choose_srt)
 
     def _reset_voices(self, keep: str = "") -> None:
         """Auto-select + giọng miễn phí đã lưu của ngôn ngữ đích (+ giọng đã chọn); bật khi có ngôn ngữ."""
@@ -147,7 +158,7 @@ class MainWindow(QMainWindow):
         cached = load_voice_cache(language) if language else None
         self._fill_voices(cached or {}, keep)
         has_language = language is not None
-        for widget in (self.voice_combo, self.apply_button):
+        for widget in (self.voice_combo, self.apply_button, self.srt_button):
             widget.setEnabled(has_language)
 
     def _save_tts(self) -> None:
@@ -262,18 +273,77 @@ class MainWindow(QMainWindow):
         if voice:
             self._run(lambda: voice_select_script(voice), {"voice-done"},
                       lambda s, d, base=message: self._on_voice_selected(s, d, base, voice))
+        else:
+            self._start_voice_job()
 
     def _on_voice_selected(self, status: str, data: dict, base: str, voice: str) -> None:
         if status != "voice-done":
             self._tts_failed(status, data, f"không chọn được giọng \"{voice}\"")
             return
         self._set_status(f"{base} Giọng: {voice}.")
+        self._start_voice_job()
 
     def _tts_failed(self, status: str, data: dict, what: str = "không tự hoàn tất được") -> None:
+        note = " Chưa tạo voice từ phụ đề." if self._srt_plan is not None else ""
+        self._srt_plan = None
         if status == "left-page":
-            self._set_status("Text to Speech: đã rời trang, dừng cấu hình.")
+            self._set_status("Text to Speech: đã rời trang, dừng cấu hình." + note)
             return
-        self._set_status(f"Text to Speech: {what} (bước cuối: {data.get('last', status)}); bấm lại để thử.")
+        self._set_status(f"Text to Speech: {what} (bước cuối: {data.get('last', status)}); bấm lại để thử.{note}")
+
+    # -- text to speech: voice from subtitles --------------------------------
+    def choose_srt(self) -> None:
+        if self._voice_job is not None:
+            self._voice_job.stop()
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn file phụ đề", "", "Phụ đề SRT (*.srt)")
+        if path:
+            self.start_srt(Path(path))
+
+    def start_srt(self, srt: Path) -> None:
+        parts, final, errors = plan_parts(srt)
+        if errors:
+            shown = "\n".join(errors[:15]) + (f"\n… và {len(errors) - 15} lỗi khác." if len(errors) > 15 else "")
+            self._warn(f"File phụ đề chưa hợp lệ, chưa tạo voice:\n\n{shown}")
+            return
+        cues = parts[-1].last
+        characters = sum(len(part.text) for part in parts)
+        if not self._confirm(
+            f"{srt.name}: {cues} câu, {characters:,} ký tự → {len(parts)} đoạn (mỗi đoạn <= 10.000 ký tự).\n"
+            f"Ngôn ngữ {self.lang_combo.currentData()}, giọng: {self.voice_combo.currentText()}.\n"
+            f"Mp3 lưu tại: {final}\n\nTạo voice (dùng khoảng {characters:,} credits)?"
+        ):
+            return
+        self._srt_plan = (parts, final)
+        self.apply_tts()  # the job starts once language, preset and voice are set
+
+    def _start_voice_job(self) -> None:
+        if self._srt_plan is None:
+            return
+        parts, final = self._srt_plan
+        self._srt_plan = None
+        if self._runner is not None:
+            self._runner.stop()
+        self._voice_job = VoiceJob(self.page, parts, final, self)
+        self._voice_job.progress.connect(lambda text: self._set_status(f"Tạo voice: {text}"))
+        self._voice_job.finished.connect(self._on_voice_job_done)
+        self.srt_button.setText("Dừng tạo voice")
+        self.apply_button.setEnabled(False)  # the voice picker would get in the job's way
+        self._voice_job.start()
+
+    def _on_voice_job_done(self, ok: bool, message: str) -> None:
+        if self._voice_job is not None:
+            self._voice_job.deleteLater()
+        self._voice_job = None
+        self.srt_button.setText(SRT_IDLE)
+        self.apply_button.setEnabled(self.lang_combo.currentData() is not None)
+        self._set_status(f"Tạo voice: {message}" if ok else f"Tạo voice dừng: {message}")
+
+    def _confirm(self, text: str) -> bool:
+        return QMessageBox.question(self, "Tạo voice từ phụ đề", text) == QMessageBox.Yes
+
+    def _warn(self, text: str) -> None:
+        QMessageBox.warning(self, "Tạo voice từ phụ đề", text)
 
     # -- accounts -----------------------------------------------------------
     def reload_config(self, initial: bool = False) -> None:
@@ -340,6 +410,9 @@ class MainWindow(QMainWindow):
             self._preloader = None  # new page: load again once signed in (its own voices)
         self._apply_pending = False
         self._auto_tts_done = False
+        self._srt_plan = None
+        if self._voice_job is not None:
+            self._voice_job.stop()  # its page goes away
         if self.autofill is not None:
             self.autofill.stop()
             self.autofill.deleteLater()
