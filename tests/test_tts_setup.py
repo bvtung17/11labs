@@ -197,3 +197,18 @@ def test_voice_list_waits_for_list_to_settle():
     js(page, "window.slowRows = true; 1")
     result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
     assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]
+
+
+def test_narrow_window_opens_settings_panel():
+    page = load()
+    js(page, "window.makeNarrow(); 1")
+    result = run(page, lambda: settings_script("Vietnamese", 35, 80), {"settings-done"})
+    assert result["status"] == "settings-done"
+    assert slider(page, "Stability") == "0.35"
+
+
+def test_narrow_window_voice_list_ignores_settings_drawer():
+    page = load()
+    js(page, "window.makeNarrow(); 1")
+    result = run(page, lambda: voice_list_script("Vietnamese"), {"voices"})
+    assert result["data"]["library"] == ["Minh Khoi - Natural Storyteller", "Ninh Đôn – Deep & Warm"]

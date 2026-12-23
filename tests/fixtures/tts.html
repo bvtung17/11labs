@@ -5,6 +5,8 @@
 window.log = [];
 const on = (el, fn) => el.addEventListener('pointerdown', fn);
 </script>
+<button data-testid="tts-settings-tab" id="settingsTab">Settings</button>
+<!-- window.narrow: like a narrow window, the panel is a drawer (role=dialog) behind "Settings". -->
 <div id="panel">
   <label>Voice</label><button>Recommend</button>
   <button data-testid="tts-voice-selector" id="voice" aria-label="Select voice - Adam - Dominant, Firm">Adam - Dominant, Firm</button>
@@ -50,6 +52,9 @@ for (const name of ['Stability', 'Similarity']) {
     setTimeout(() => s.setAttribute('aria-valuenow', String(next)), 0);  // React re-renders later
   });
 }
+window.makeNarrow = () => { const panel = document.getElementById('panel');
+  panel.style.display = 'none'; panel.setAttribute('role', 'dialog'); };
+on(document.getElementById('settingsTab'), () => { document.getElementById('panel').style.display = 'block'; });
 const LANGS = ['Auto (Recommended)', 'English', 'Japanese', 'Vietnamese'];
 on(document.getElementById('lang'), () => {
   const list = document.getElementById('langlist');

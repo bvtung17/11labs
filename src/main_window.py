@@ -34,6 +34,7 @@ MANUAL_PROFILE = "manual"  # no account in config: sign in by hand on this profi
 AUTO_VOICE = "Auto-select (ElevenLabs tự chọn giọng)"
 _TTS_PROGRESS = {
     "loading": "đang chờ trang Text to Speech tải",
+    "panel-opening": "đang mở bảng Settings",
     "language-opening": "đang chọn ngôn ngữ", "language-picked": "đang chọn ngôn ngữ",
     "adjusting-stability": "đang chỉnh Stability", "adjusting-similarity": "đang chỉnh Similarity",
     "effects-opening": "đang kiểm tra Audio effects",

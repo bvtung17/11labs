@@ -69,7 +69,12 @@ _HELPERS = r"""
     field.dispatchEvent(new Event('input', {bubbles: true}));
     field.dispatchEvent(new Event('change', {bubbles: true})); };
   const selector = () => document.querySelector('[data-testid="tts-voice-selector"]');
-  const dialog = () => [...document.querySelectorAll('[role=dialog]')].find(vis) || null;
+  // The voice picker; in a narrow window the settings panel is a role=dialog drawer too.
+  const dialog = () => [...document.querySelectorAll('[role=dialog]')].find((d) => vis(d) &&
+    [...d.querySelectorAll('h2')].some((h) => txt(h) === 'Select a voice')) || null;
+  // Narrow window: the settings panel hides behind the "Settings" tab button.
+  const openPanel = () => { const t = document.querySelector('[data-testid="tts-settings-tab"]');
+    if (vis(t)) { press(t); return true; } return false; };
   const escape = () => [document.activeElement, document].forEach((t) => t && t.dispatchEvent(
     new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})));
   // Voice rows: their "Use" button is labelled "Select <name>".
@@ -94,7 +99,7 @@ def settings_script(language: str, stability: int, similarity: int) -> str:
   const st = slider('Stability'), si = slider('Similarity');
   const lang = document.querySelector('[role=combobox][aria-label="Language override"]');
   const model = document.querySelector('[data-testid="tts-model-selector"]');
-  if (!vis(st) || !vis(si) || !lang || !model) return {status: 'loading'};
+  if (!vis(st) || !vis(si) || !lang || !model) return {status: openPanel() ? 'panel-opening' : 'loading'};
   const wanted = language || autoLanguage;
   if (txt(lang) !== wanted) {
     const options = [...document.querySelectorAll('[role=listbox] [role=option]')].filter(vis);
@@ -148,7 +153,7 @@ def voice_list_script(language: str) -> str:
     return _script(r"""
   const dlg = dialog();
   if (!dlg) {
-    if (!selector()) return {status: 'loading'};
+    if (!vis(selector())) return {status: openPanel() ? 'panel-opening' : 'loading'};
     press(selector());
     return {status: 'picker-opening'};
   }
@@ -204,13 +209,17 @@ def voice_select_script(name: str) -> str:
     """Chọn giọng theo tên đầy đủ ("Tên - mô tả"): tìm ở Explore rồi My voices, bấm Use."""
     return _script(r"""
   const sel = selector();
-  if (!sel) return {status: 'loading'};
+  if (!sel) return {status: openPanel() ? 'panel-opening' : 'loading'};
   if (txt(sel) === name || sel.getAttribute('aria-label') === 'Select voice - ' + name) {
     if (dialog()) escape();
     return {status: 'voice-done'};
   }
   const dlg = dialog();
-  if (!dlg) { press(sel); return {status: 'picker-opening'}; }
+  if (!dlg) {
+    if (!vis(sel)) return {status: openPanel() ? 'panel-opening' : 'loading'};
+    press(sel);
+    return {status: 'picker-opening'};
+  }
   // The picker remembers its tab (the list job leaves it on "My voices"): start at Explore.
   const explore = tab(dlg, 'Explore');
   if (!dlg.dataset.ttsPhase) {
