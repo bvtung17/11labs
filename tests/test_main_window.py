@@ -695,3 +695,40 @@ def test_render_todo_panel_tracks_progress_pause_and_resume(srt_window):
     window.queue_panel.pause_resume_button.click()
     assert len(window.applied) == applied_before + 1
     assert window.queue_panel.pause_resume_button.text() == "Tạm dừng"
+
+
+def test_sliders_drive_tts_values_and_preset_is_reference(config):
+    window = make(config)
+    _pick_language(window, "Vietnamese")
+    window.preset_combo.setCurrentIndex(window.preset_combo.findData("Kể chuyện kinh dị, bí ẩn"))
+    assert window.stability_slider.value() == 30 and window.similarity_slider.value() == 80
+    # Moving the sliders overrides the reference preset and syncs the spinboxes.
+    window.stability_slider.setValue(50)
+    window.similarity_slider.setValue(85)
+    assert window.stability_spin.value() == 50 and window.similarity_spin.value() == 85
+    reopened = make(config)
+    assert reopened.stability_slider.value() == 50 and reopened.similarity_slider.value() == 85
+
+
+def test_todo_list_is_populated_before_confirm_and_kept_if_declined(srt_window, monkeypatch):
+    window, srt = srt_window
+    _pick_language(window, "Vietnamese")
+    seen_before_confirm = {}
+
+    def fake_confirm(text):
+        seen_before_confirm["visible"] = not window.queue_panel.isHidden()
+        seen_before_confirm["total"] = window.queue_panel.total_count()
+        seen_before_confirm["button"] = window.queue_panel.pause_resume_button.text()
+        seen_before_confirm["text"] = text
+        return False
+
+    monkeypatch.setattr(window, "_confirm", fake_confirm)
+    window.start_srt(srt)
+    assert seen_before_confirm["visible"] is True
+    assert seen_before_confirm["total"] == 2
+    assert seen_before_confirm["button"] == "Bắt đầu tạo"
+    assert "1.mp3" in seen_before_confirm["text"] and "2.mp3" in seen_before_confirm["text"]
+    assert window.applied == [] and window._srt_plan is None
+    # Clicking "Bắt đầu tạo" on the Todo panel launches the queued render directly.
+    window.queue_panel.pause_resume_button.click()
+    assert window.applied == [1]

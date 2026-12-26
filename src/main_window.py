@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
     QSpinBox,
     QSplitter,
     QVBoxLayout,
@@ -174,16 +175,27 @@ class MainWindow(QMainWindow):
         for language in LANGUAGES:
             self.lang_combo.addItem(language, language)
         self.preset_combo = QComboBox()
+        self.preset_combo.setToolTip(
+            "Preset chỉ để tham khảo điền nhanh; thông số thực tế luôn lấy theo 2 thanh trượt Stability / Similarity."
+        )
         for name, (stability, similarity) in PRESETS.items():
             self.preset_combo.addItem(f"{name} — {stability}% / {similarity}%", name)
+        self.stability_slider = QSlider(Qt.Horizontal)
+        self.stability_slider.setRange(0, 100)
+        self.stability_slider.setFixedWidth(95)
+        self.stability_slider.setToolTip("Thanh trượt Stability (0–100%). Thông số áp dụng luôn lấy từ thanh trượt này.")
         self.stability_spin = QSpinBox()
         self.stability_spin.setRange(0, 100)
         self.stability_spin.setSuffix("%")
-        self.stability_spin.setToolTip("Stability (0–100%). Chọn Preset sẽ điền sẵn, bạn có thể sửa tay tùy ý (vd. 50%).")
+        self.stability_spin.setToolTip("Stability (0–100%), đồng bộ 2 chiều với thanh trượt bên cạnh.")
+        self.similarity_slider = QSlider(Qt.Horizontal)
+        self.similarity_slider.setRange(0, 100)
+        self.similarity_slider.setFixedWidth(95)
+        self.similarity_slider.setToolTip("Thanh trượt Similarity (0–100%). Thông số áp dụng luôn lấy từ thanh trượt này.")
         self.similarity_spin = QSpinBox()
         self.similarity_spin.setRange(0, 100)
         self.similarity_spin.setSuffix("%")
-        self.similarity_spin.setToolTip("Similarity (0–100%). Chọn Preset sẽ điền sẵn, bạn có thể sửa tay tùy ý (vd. 80%).")
+        self.similarity_spin.setToolTip("Similarity (0–100%), đồng bộ 2 chiều với thanh trượt bên cạnh.")
         self.auto_tag_check = QCheckBox("Auto-tag ElevenLabs")
         self.auto_tag_check.setToolTip(
             "Tự bấm nút 'Auto-tag' của chính trang ElevenLabs sau khi dán mỗi câu, "
@@ -221,11 +233,13 @@ class MainWindow(QMainWindow):
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("Ngôn ngữ:"))
         row1.addWidget(self.lang_combo)
-        row1.addWidget(QLabel("Preset:"))
+        row1.addWidget(QLabel("Preset (tham khảo):"))
         row1.addWidget(self.preset_combo, 1)
         row1.addWidget(QLabel("Stability:"))
+        row1.addWidget(self.stability_slider)
         row1.addWidget(self.stability_spin)
         row1.addWidget(QLabel("Similarity:"))
+        row1.addWidget(self.similarity_slider)
         row1.addWidget(self.similarity_spin)
         row1.addWidget(self.auto_tag_check)
 
@@ -255,8 +269,9 @@ class MainWindow(QMainWindow):
         default_st, default_si = PRESETS[self.preset_combo.currentData()]
         st = config.get("stability")
         si = config.get("similarity")
-        self.stability_spin.setValue(st if isinstance(st, int) and 0 <= st <= 100 else default_st)
-        self.similarity_spin.setValue(si if isinstance(si, int) and 0 <= si <= 100 else default_si)
+        st_val = st if isinstance(st, int) and 0 <= st <= 100 else default_st
+        si_val = si if isinstance(si, int) and 0 <= si <= 100 else default_si
+        self._set_sliders(st_val, si_val)
         voice_id = config.get("voice_id")
         if isinstance(voice_id, str):
             self.voice_id_input.setText(voice_id.strip())
@@ -264,8 +279,10 @@ class MainWindow(QMainWindow):
         self._reset_voices(config.get("voice") or "")
         self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
-        self.stability_spin.valueChanged.connect(lambda _v: self._save_tts())
-        self.similarity_spin.valueChanged.connect(lambda _v: self._save_tts())
+        self.stability_slider.valueChanged.connect(lambda v: self._sync_slider_spin(self.stability_spin, v))
+        self.stability_spin.valueChanged.connect(lambda v: self._sync_slider_spin(self.stability_slider, v))
+        self.similarity_slider.valueChanged.connect(lambda v: self._sync_slider_spin(self.similarity_spin, v))
+        self.similarity_spin.valueChanged.connect(lambda v: self._sync_slider_spin(self.similarity_slider, v))
         self.auto_tag_check.toggled.connect(lambda _c: self._save_tts())
         self.voice_combo.currentIndexChanged.connect(lambda _i: self._save_tts())
         self.voice_id_input.textChanged.connect(lambda _t: self._save_tts())
@@ -274,14 +291,27 @@ class MainWindow(QMainWindow):
         self.paste_text_button.clicked.connect(self.open_paste_text_dialog)
         self.srt_button.clicked.connect(self.choose_srt)
 
+    def _set_sliders(self, stability: int, similarity: int) -> None:
+        for widget, value in (
+            (self.stability_slider, stability),
+            (self.stability_spin, stability),
+            (self.similarity_slider, similarity),
+            (self.similarity_spin, similarity),
+        ):
+            widget.blockSignals(True)
+            widget.setValue(value)
+            widget.blockSignals(False)
+
+    def _sync_slider_spin(self, peer: QSlider | QSpinBox, value: int) -> None:
+        if peer.value() != value:
+            peer.blockSignals(True)
+            peer.setValue(value)
+            peer.blockSignals(False)
+        self._save_tts()
+
     def _on_preset_changed(self, _index: int) -> None:
         stability, similarity = PRESETS[self.preset_combo.currentData()]
-        self.stability_spin.blockSignals(True)
-        self.similarity_spin.blockSignals(True)
-        self.stability_spin.setValue(stability)
-        self.similarity_spin.setValue(similarity)
-        self.stability_spin.blockSignals(False)
-        self.similarity_spin.blockSignals(False)
+        self._set_sliders(stability, similarity)
         self._save_tts()
 
     def _reset_voices(self, keep: str = "") -> None:
@@ -301,7 +331,7 @@ class MainWindow(QMainWindow):
             "preset": preset,
             "voice": self.voice_combo.currentData() or "",
         }
-        st, si = self.stability_spin.value(), self.similarity_spin.value()
+        st, si = self.stability_slider.value(), self.similarity_slider.value()
         if (st, si) != (default_st, default_si):
             data["stability"] = st
             data["similarity"] = si
@@ -397,14 +427,14 @@ class MainWindow(QMainWindow):
         if not self._go_to_tts():
             return
         self._apply_pending = False
-        stability, similarity = self.stability_spin.value(), self.similarity_spin.value()
+        stability, similarity = self.stability_slider.value(), self.similarity_slider.value()
         self._run(lambda: settings_script(language, stability, similarity), {"settings-done"}, self._on_settings)
 
     def _on_settings(self, status: str, data: dict) -> None:
         if status != "settings-done":
             self._tts_failed(status, data)
             return
-        stability, similarity = self.stability_spin.value(), self.similarity_spin.value()
+        stability, similarity = self.stability_slider.value(), self.similarity_slider.value()
         message = (f"Text to Speech: đã đặt {self.lang_combo.currentData()}, "
                    f"Stability {stability}%, Similarity {similarity}%.")
         model = data.get("model", "")
@@ -473,6 +503,7 @@ class MainWindow(QMainWindow):
         if self._srt_plan is not None:
             self._srt_plan = None
             self._srt_idle()
+            self.queue_panel.set_job_state("paused", "Đã chuyển tài khoản")
             self.queue_panel.set_job_state("error", "Lỗi cấu hình TTS")
         if status == "left-page":
             self._set_status("Text to Speech: đã rời trang, dừng cấu hình." + note)
@@ -638,6 +669,7 @@ class MainWindow(QMainWindow):
                 self._voice_job.stop()
             else:
                 self._srt_idle()
+                self.queue_panel.set_job_state("paused")
                 self._set_status("Tạo voice: đã dừng.")
             return
         path, _ = QFileDialog.getOpenFileName(self, "Chọn file phụ đề", "",
@@ -651,26 +683,43 @@ class MainWindow(QMainWindow):
             shown = "\n".join(errors[:15]) + (f"\n… và {len(errors) - 15} lỗi khác." if len(errors) > 15 else "")
             self._warn(f"File phụ đề chưa hợp lệ, chưa tạo voice:\n\n{shown}")
             return
+        # Liệt kê đầy đủ danh sách Todo render ra màn hình TRƯỚC khi hỏi xác nhận.
+        self._srt_parts = list(parts)
+        self.queue_panel.set_parts(parts)
+        self.queue_panel.set_job_state("idle", "Chờ xác nhận")
+        self.queue_panel.setVisible(True)
+        self._refresh_queue_button()
+        QApplication.processEvents()
+
         todo = [part for part in parts if not part.path.exists()]
         characters = sum(len(part.text) for part in todo)
         skipped = f" ({len(parts) - len(todo)} câu đã có mp3, bỏ qua)" if len(todo) < len(parts) else ""
         voice_id = self.voice_id_input.text().strip()
         voice_desc = f"Voice ID: {voice_id}" if voice_id else self.voice_combo.currentText()
         auto_tag_note = ", Auto-tag ElevenLabs: Bật" if self.auto_tag_check.isChecked() else ""
+        preview_lines = []
+        for part in parts[:8]:
+            mark = "✓ đã có" if part.path.exists() else "⏳ sẽ tạo"
+            snippet = part.text if len(part.text) <= 70 else part.text[:69] + "…"
+            preview_lines.append(f"  {part.path.name} [{mark}]: {snippet}")
+        if len(parts) > 8:
+            preview_lines.append(f"  … và {len(parts) - 8} câu nữa (xem đầy đủ ở bảng Danh sách Todo bên phải).")
+        preview_block = "\n".join(preview_lines)
         if not self._confirm(
             f"{srt.name}: {len(parts)} câu → mỗi câu một file mp3{skipped}:\n"
             f"1.mp3 … {parts[-1].path.name} trong thư mục {parts[0].path.parent}\n"
-            f"Ngôn ngữ {self.lang_combo.currentData()}, Stability {self.stability_spin.value()}% / "
-            f"Similarity {self.similarity_spin.value()}%, giọng: {voice_desc}{auto_tag_note}.\n"
+            f"Ngôn ngữ {self.lang_combo.currentData()}, Stability {self.stability_slider.value()}% / "
+            f"Similarity {self.similarity_slider.value()}%, giọng: {voice_desc}{auto_tag_note}.\n"
             f"Cần khoảng {characters:,} credits; hết credit sẽ tự chuyển sang tài khoản khác trong config.\n\n"
-            "Tạo voice?"
+            f"Danh sách sẽ tạo:\n{preview_block}\n\n"
+            "Bắt đầu tạo voice? (Chọn No nếu muốn chỉnh thêm thanh trượt rồi bấm 'Bắt đầu tạo' ở bảng Todo.)"
         ):
+            self._set_status(
+                f"Đã nạp danh sách {len(parts)} câu vào bảng Todo (chưa chạy). "
+                "Chỉnh thanh trượt / giọng rồi bấm 'Bắt đầu tạo' ở bảng Todo khi sẵn sàng."
+            )
             return
-        self._srt_parts = list(parts)
-        self.queue_panel.set_parts(parts)
         self.queue_panel.set_job_state("running", "Đang áp dụng cấu hình TTS…")
-        self.queue_panel.setVisible(True)
-        self._refresh_queue_button()
         self._srt_plan = parts
         self._srt_tried = {self._current_id}
         self.srt_button.setText(SRT_BUSY)
@@ -688,6 +737,7 @@ class MainWindow(QMainWindow):
         if self._srt_plan is not None:
             self._srt_plan = None
             self._srt_idle()
+            self.queue_panel.set_job_state("paused", "Đã chuyển tài khoản")
             self.queue_panel.set_job_state("paused")
             self._set_status(
                 f"Tạo voice: đã tạm dừng ({self.queue_panel.done_count()}/{self.queue_panel.total_count()} câu xong). "
@@ -1200,6 +1250,7 @@ class MainWindow(QMainWindow):
         if self._srt_plan is not None:
             self._srt_plan = None
             self._srt_idle()
+            self.queue_panel.set_job_state("paused", "Đã chuyển tài khoản")
         if self._voice_job is not None:
             self._voice_job.stop()  # its page goes away
         if self.autofill is not None:

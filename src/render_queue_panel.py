@@ -125,11 +125,14 @@ class RenderQueuePanel(QWidget):
         if mode == "running":
             self.pause_resume_button.setText("Tạm dừng")
             self.pause_resume_button.setEnabled(True)
+        elif mode == "idle" and self.has_pending():
+            self.pause_resume_button.setText("Bắt đầu tạo")
+            self.pause_resume_button.setEnabled(True)
         elif mode in {"paused", "error"} and self.has_pending():
             self.pause_resume_button.setText("Tiếp tục")
             self.pause_resume_button.setEnabled(True)
         else:
-            self.pause_resume_button.setText("Tiếp tục" if self.has_pending() else "Đã xong")
+            self.pause_resume_button.setText("Bắt đầu tạo" if self.has_pending() else "Đã xong")
             self.pause_resume_button.setEnabled(self.has_pending())
         self._refresh_summary(note)
 

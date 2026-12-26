@@ -260,11 +260,12 @@ def voice_select_script(name: str, *, voice_id: str = "") -> str:
   const sel = selector();
   if (!sel) return {status: openPanel() ? 'panel-opening' : 'loading'};
   const currentName = txt(sel);
-  if (name && (currentName === name || sel.getAttribute('aria-label') === 'Select voice - ' + name)) {
-    if (dialog()) escape();
+  const dlg = dialog();
+  const targetName = name || (dlg && dlg.dataset.ttsPicked) || '';
+  if (targetName && (currentName === targetName || sel.getAttribute('aria-label') === 'Select voice - ' + targetName)) {
+    if (dlg) escape();
     return {status: 'voice-done', selected: currentName};
   }
-  const dlg = dialog();
   if (!dlg) {
     if (!vis(sel)) return {status: openPanel() ? 'panel-opening' : 'loading'};
     press(sel);
@@ -290,8 +291,8 @@ def voice_select_script(name: str, *, voice_id: str = "") -> str:
     || (voiceId && query === voiceId && useButtons.length === 1 ? useButtons[0] : null);
   if (use) {
     const pickedName = use.getAttribute('aria-label').slice(7).trim();
+    if (!name && pickedName) dlg.dataset.ttsPicked = pickedName;
     press(use);
-    if (!name) return {status: 'voice-done', selected: pickedName};
     return {status: 'voice-picked'};
   }
   const waited = +(dlg.dataset.ttsWait || 0) + 1;
