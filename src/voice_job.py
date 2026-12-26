@@ -7,14 +7,16 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest
 
 from srt_voice import Part
-from tts_setup import StepRunner, generate_script
+from tts_setup import StepRunner, generate_script, voice_select_script
 
 _STEPS = {
     "loading": "đang chờ trang Text to Speech", "waiting-auth": "đang chờ trang đăng nhập xong",
     "clearing": "đang xóa văn bản cũ", "pasting": "đang dán văn bản", "preparing": "đang kiểm tra credit",
     "api-error": "lỗi API, đang thử lại", "generating": "đang tạo giọng (Generate speech)",
     "downloading": "đang tải mp3",
+    "voice-mismatch": "giọng trên trang bị đổi, đang chọn lại giọng",
 }
+_RESELECTS = 2  # per cue: the page switched voices by itself once in a real run
 DONE, QUOTA, ERROR = "done", "quota", "error"
 
 
@@ -23,10 +25,14 @@ class VoiceJob(QObject):
     finished = Signal(str, str)  # (DONE | QUOTA | ERROR, thông báo)
 
     def __init__(self, page, parts: list[Part], parent: QObject | None = None, *,
-                 retry_ms: int = 1000, max_attempts: int = 300, download_timeout_ms: int = 120000) -> None:
+                 retry_ms: int = 1000, max_attempts: int = 300, download_timeout_ms: int = 120000,
+                 voice: str = "", select_script=voice_select_script) -> None:
         super().__init__(parent)
         self._page = page
         self._parts = parts
+        self._voice = voice  # "" = Auto-select: whatever the page has
+        self._select_script = select_script
+        self._reselects = 0
         self._retry_ms = retry_ms
         self._max_attempts = max_attempts  # 300 x 1 s per cue
         self._current: Part | None = None
@@ -63,8 +69,9 @@ class VoiceJob(QObject):
             return
         part = self._current = todo[0]
         run_id = f"{time.time()}-{part.index}"
-        self._runner = StepRunner(self._page, lambda: generate_script(part.text, part.path.name, run_id),
-                                  {"download-started", "blocked", "quota", "clear-missing", "paste-mismatch"}, self,
+        self._runner = StepRunner(self._page, lambda: generate_script(part.text, part.path.name, run_id, self._voice),
+                                  {"download-started", "blocked", "quota", "clear-missing", "paste-mismatch",
+                                   "voice-mismatch", "voice-wrong"}, self,
                                   retry_ms=self._retry_ms, max_attempts=self._max_attempts)
         self._runner.progress.connect(lambda s, p=part: self.progress.emit(f"{self._label(p)}: {_STEPS.get(s, s)}…"))
         self._runner.finished.connect(self._on_step)
@@ -75,6 +82,22 @@ class VoiceJob(QObject):
             self._timeout.start()  # the file itself arrives through downloadRequested
             return
         label = self._label(self._current) if self._current else ""
+        if status == "voice-mismatch":
+            current = data.get("current", "")
+            if self._reselects >= _RESELECTS:
+                self._finish(ERROR, f"{label}: không chọn lại được giọng \"{self._voice}\" (trang đang là \"{current}\").")
+                return
+            self._reselects += 1
+            self.progress.emit(f"{label}: trang đang là giọng \"{current}\", chọn lại giọng \"{self._voice}\"…")
+            self._runner = StepRunner(self._page, lambda: self._select_script(self._voice), {"voice-done"}, self,
+                                      retry_ms=self._retry_ms, max_attempts=60)
+            self._runner.finished.connect(self._on_reselected)
+            self._runner.start()
+            return
+        if status == "voice-wrong":
+            self._finish(ERROR, f"{label}: ElevenLabs đã tạo bằng giọng \"{data.get('used', '')}\" thay vì "
+                                f"\"{self._voice}\"; không lưu file này.")
+            return
         if status == "quota":
             self._finish(QUOTA, f"{label.lower()}: {data.get('message', 'hết credit')}")
             return
@@ -86,6 +109,12 @@ class VoiceJob(QObject):
             "left-page": "Đã rời trang Text to Speech.",
         }
         self._finish(ERROR, f"{label}: " + reasons.get(status, f"không tạo được (bước cuối: {data.get('last', status)})."))
+
+    def _on_reselected(self, status: str, data: dict) -> None:
+        if status != "voice-done":
+            self._finish(ERROR, f"{self._label(self._current)}: không chọn lại được giọng \"{self._voice}\".")
+            return
+        self._next()  # same cue again, from the start (paste, check voice, Generate)
 
     def _on_download(self, item: QWebEngineDownloadRequest) -> None:
         part = self._current
@@ -106,6 +135,7 @@ class VoiceJob(QObject):
         self.progress.emit(f"{self._label(part)}: đã tải {part.path.name}.")
         self._finished_parts.append(part)
         self.created += 1
+        self._reselects = 0
         self._current = None
         self._next()
 

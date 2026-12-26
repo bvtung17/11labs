@@ -83,3 +83,6 @@ Dialog chọn giọng **nhớ trạng thái giữa các lần mở** (tab, lọc
 - Credit: `GET /v1/user/subscription` → `character_limit` (free: 10000), `character_count` (đã dùng),
   `next_character_count_reset_unix`. Còn lại = limit - count. Thông báo lỗi hết credit trên trang chưa đo được
   (dự kiến theo API: "This request exceeds your quota ..." / quota_exceeded).
+- History (đo 2026-12-26, tạo thật): mỗi lần Generate có 2 bản ghi: `model_id` "eleven_v4" (trừ credit) và ~1 s sau
+  "eleven_v4_exp" (không trừ). `text`/`voice_name` cấp trên = null; giọng thật nằm ở `dialogue[].voice_name`.
+  Trang có lúc tự đổi giọng giữa chừng (Tung Dang → Roger ở câu 7): kiểm giọng trước mỗi lần Generate.

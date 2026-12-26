@@ -9,6 +9,7 @@
   </div>
 </div>
 <button aria-label="Clear text" id="clear">x</button>
+<button data-testid="tts-voice-selector" id="voice">Tung Dang - Deep</button>
 <button data-testid="tts-generate" id="gen">Generate speech</button>
 <script>
 window.content = '';  // text with "\n" = hardBreak
@@ -16,6 +17,10 @@ window.generated = [];
 window.history_ = [{history_item_id: 'h0', text: 'older'}];
 window.credits = {used: 0, limit: 10000};  // /v1/user/subscription (measured: character_count / character_limit)
 // window.quotaError: the subscription looks fine but generating fails with the quota message.
+// Measured 2026-12-26: each Generate makes two History items, the charged "eleven_v4" one and,
+// a second later, an uncharged "eleven_v4_exp" one; the voice used is in dialogue[].voice_name.
+// window.voiceDriftAfter = n: after n generations the page's voice turns into Roger (real run: cue 7).
+// window.generateWith: the History item names this voice whatever the selector shows.
 window.__xiAuth = {api: 'https://api.us.elevenlabs.io', auth: 'Bearer t1'};
 const ed = document.getElementById('ed');
 const draw = () => { document.getElementById('speaker').textContent = window.content; };
@@ -41,7 +46,11 @@ gen.addEventListener('click', () => {
   window.credits.used += text.length;
   setTimeout(() => {
     window.generated.push(text);
-    window.history_.unshift({history_item_id: 'h' + window.generated.length, text});
+    const n = window.generated.length, used = window.generateWith || document.getElementById('voice').textContent;
+    const dialogue = [{text, voice_name: used}];
+    window.history_.unshift({history_item_id: 'h' + n, model_id: 'eleven_v4', text: null, dialogue});
+    window.history_.unshift({history_item_id: 'x' + n, model_id: 'eleven_v4_exp', text: null, dialogue});
+    if (window.voiceDriftAfter === n) document.getElementById('voice').textContent = 'Roger - Laid-Back';
     gen.disabled = false;
   }, 400);
 });

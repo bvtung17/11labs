@@ -257,7 +257,7 @@ def voice_select_script(name: str) -> str:
 """, name=name)
 
 
-def generate_script(text: str, filename: str, run_id: str) -> str:
+def generate_script(text: str, filename: str, run_id: str, voice: str = "") -> str:
     """Một đoạn: xóa ô văn bản, dán ``text``, bấm Generate speech, chờ bản ghi History mới
     rồi tải audio về với tên ``filename`` (QtWebEngine phát downloadRequested).
 
@@ -266,6 +266,9 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
     "Unusual activity detected". Audio lấy qua API History (cùng token với AUTH_HOOK).
     Hết credit -> {"status": "quota"}: kiểm trước bằng /v1/user/subscription (character_limit -
     character_count, đo 2026-12-23) và bắt thông báo lỗi quota trên trang (chưa đo được).
+    ``voice`` (rỗng = Auto-select): trước Generate giọng trên trang phải đúng ("voice-mismatch" nếu không);
+    sau đó bản ghi History phải mang đúng giọng ("voice-wrong"). Đo 2026-12-26: trang tự đổi sang Roger
+    giữa chừng; mỗi lần Generate có 2 bản ghi: "eleven_v4" (trừ credit) và "eleven_v4_exp" (không) -> lấy bản đầu.
     """
     return _script(r"""
   const block = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')]
@@ -281,6 +284,7 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
   let job = window.__xiGen;
   if (!job || job.runId !== runId) job = window.__xiGen = {runId, phase: 'fill'};
   if (job.quota) return {status: 'quota', message: job.quota};
+  if (job.wrong) return {status: 'voice-wrong', used: job.wrong};
   const api = (path) => fetch(auth.api + path, {headers: {Authorization: auth.auth}})
     .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r; });
   const content = () => (ed.editor.getJSON().content || []).map((node) => (node.content || [])
@@ -319,6 +323,9 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
   }
   if (job.phase === 'generate') {
     if (!generate || generate.disabled) return {status: 'loading'};
+    const sel = selector();
+    if (voice && !(sel && (txt(sel) === voice || sel.getAttribute('aria-label') === 'Select voice - ' + voice)))
+      return {status: 'voice-mismatch', current: sel ? txt(sel) : ''};
     press(generate);
     job.phase = 'waiting'; job.polled = 0;
     return {status: 'generating'};
@@ -326,8 +333,12 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
   if (job.phase === 'waiting') {
     if (!job.busy && Date.now() - job.polled > 2500 && !(generate && generate.disabled)) {
       job.busy = true; job.polled = Date.now();
-      history().then((items) => { const fresh = items.find((h) => !job.before.includes(h.history_item_id));
-        if (fresh) { job.item = fresh.history_item_id; job.phase = 'download'; } })
+      history().then((items) => {
+        const fresh = items.find((h) => !job.before.includes(h.history_item_id) && !/_exp$/.test(h.model_id || ''));
+        if (!fresh) return;
+        const used = (fresh.dialogue || []).map((d) => (d.voice_name || '').trim()).filter(Boolean);
+        if (voice && used.some((name) => name !== voice)) { job.wrong = used.join(', '); return; }
+        job.item = fresh.history_item_id; job.phase = 'download'; })
         .catch(() => {}).finally(() => { job.busy = false; });
     }
     return {status: 'generating'};
@@ -343,7 +354,7 @@ def generate_script(text: str, filename: str, run_id: str) -> str:
     return {status: 'downloading', error: job.error};
   }
   return {status: 'download-started', item: job.item};
-""", text=text, filename=filename, runId=run_id)
+""", text=text, filename=filename, runId=run_id, voice=voice)
 
 
 class StepRunner(QObject):

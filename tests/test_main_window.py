@@ -340,6 +340,7 @@ class FakeJob(QObject):
     def __init__(self, page, parts, parent=None, **kwargs):
         super().__init__(parent)
         self.page, self.parts, self.started, self.stopped = page, parts, False, False
+        self.kwargs = kwargs
         FakeJob.made.append(self)
 
     def start(self):
@@ -519,3 +520,13 @@ def test_configured_account_never_captures_typing(config):
     window._on_typed(json.dumps(["one@x.com", "typed"]))
     window._refresh_signed_in(QUrl(HOME))
     assert json.loads(config.read_text(encoding="utf-8"))["accounts"][0]["password"] == "p1"
+
+
+def test_subtitle_job_keeps_the_configured_voice(srt_window):
+    window, srt = srt_window
+    accounts.save_voice_caches({"Vietnamese": {"library": ["Tung Dang - Deep, Warm and Resonant"], "default": []}})
+    _pick_language(window, "Vietnamese")
+    window.voice_combo.setCurrentIndex(window.voice_combo.findData("Tung Dang - Deep, Warm and Resonant"))
+    window.start_srt(srt)
+    window._on_voice_selected("voice-done", {}, "base", "Tung Dang - Deep, Warm and Resonant")
+    assert FakeJob.made[-1].kwargs["voice"] == "Tung Dang - Deep, Warm and Resonant"

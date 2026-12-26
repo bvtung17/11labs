@@ -346,7 +346,7 @@ class MainWindow(QMainWindow):
         parts, self._srt_plan = self._srt_plan, None
         if self._runner is not None:
             self._runner.stop()
-        self._voice_job = VoiceJob(self.page, parts, self)
+        self._voice_job = VoiceJob(self.page, parts, self, voice=self.voice_combo.currentData() or "")
         self._voice_job.progress.connect(lambda text: self._set_status(f"Tạo voice: {text}"))
         self._voice_job.finished.connect(lambda status, message, p=parts: self._on_voice_job_done(status, message, p))
         self.srt_button.setText(SRT_BUSY)

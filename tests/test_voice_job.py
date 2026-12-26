@@ -39,8 +39,8 @@ def js(page, script):
     return box.get("r")
 
 
-def run(page, todo):
-    job = VoiceJob(page, todo, retry_ms=50)
+def run(page, todo, **kwargs):
+    job = VoiceJob(page, todo, retry_ms=50, **kwargs)
     result, steps = {}, []
     loop = QEventLoop()
     job.progress.connect(steps.append)
@@ -117,3 +117,52 @@ def test_mp3_folder_is_created(tmp_path):
     todo = [Part(1, "Một.", folder / "1.mp3")]
     result = run(page, todo)
     assert result["status"] == "done" and (folder / "1.mp3").read_bytes() == b"MP3:h1"
+
+
+VOICE = "Tung Dang - Deep"
+
+
+def pick_by_setting_text(name):
+    # Stand-in for the real voice picker script (tested in test_tts_setup): just sets the selector.
+    return ("JSON.stringify((() => { document.getElementById('voice').textContent = " + json.dumps(name)
+            + "; return {status: 'voice-done'}; })())")
+
+
+def history_voices(page):
+    return json.loads(js(page, "JSON.stringify(window.history_.filter(h => h.model_id === 'eleven_v4')"
+                               ".map(h => h.dialogue[0].voice_name).reverse())"))
+
+
+def test_downloads_the_charged_version_not_the_exp_one(tmp_path):
+    page = load()
+    todo = parts(tmp_path, "Một.")
+    assert run(page, todo, voice=VOICE)["status"] == "done"
+    assert todo[0].path.read_bytes() == b"MP3:h1"  # x1 = eleven_v4_exp, newer in History
+
+
+def test_voice_that_drifted_is_selected_again_before_generating(tmp_path):
+    # Real run 2026-12-26: cues 1-6 Tung Dang, then the page switched to Roger for cue 7 onwards.
+    page = load()
+    js(page, "window.voiceDriftAfter = 1; 1")
+    result = run(page, parts(tmp_path, "Một.", "Hai.", "Ba."), voice=VOICE, select_script=pick_by_setting_text)
+    assert result["status"] == "done", result
+    assert history_voices(page) == [VOICE, VOICE, VOICE]
+    assert any("chọn lại giọng" in s for s in result["steps"])
+
+
+def test_voice_that_cannot_be_selected_stops_the_job(tmp_path):
+    page = load()
+    js(page, "document.getElementById('voice').textContent = 'Roger - Laid-Back'; 1")
+    todo = parts(tmp_path, "Một.")
+    result = run(page, todo, voice=VOICE, select_script=lambda name: "JSON.stringify({status: 'voice-done'})")
+    assert result["status"] == "error" and VOICE in result["message"] and "Roger" in result["message"]
+    assert generated(page) == [] and not todo[0].path.exists()
+
+
+def test_generated_with_another_voice_is_not_saved(tmp_path):
+    page = load()
+    js(page, "window.generateWith = 'Roger - Laid-Back'; 1")
+    todo = parts(tmp_path, "Một.")
+    result = run(page, todo, voice=VOICE)
+    assert result["status"] == "error" and "Roger" in result["message"]
+    assert not todo[0].path.exists()
