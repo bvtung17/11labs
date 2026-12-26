@@ -2,10 +2,11 @@
 + cấu hình Text to Speech (ngôn ngữ đích, kiểu nội dung, giọng)."""
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,12 +22,12 @@ from PySide6.QtWidgets import (
 )
 
 from accounts import (
-    CONFIG_PATH, Account, load_accounts, load_last, load_tts, load_voice_cache, save_accounts, save_last,
+    CONFIG_PATH, Account, account_id_for, load_accounts, load_last, load_tts, load_voice_cache, save_accounts, save_last,
     save_tts, save_voice_caches,
 )
 from accounts_dialog import AccountsDialog
 from browser import BrowserPage, profile_for
-from elevenlabs_login import APP_URL, SIGNIN_URL, STATUS_SIGNED_IN, LoginAutofill, is_signed_in_url
+from elevenlabs_login import APP_URL, SIGNIN_URL, STATUS_SIGNED_IN, LoginAutofill, is_signed_in_url, is_signin_url
 from srt_voice import plan_parts
 from totp import totp
 from tts_setup import (
@@ -36,6 +37,9 @@ from tts_setup import (
 from voice_job import DONE, QUOTA, VoiceJob
 
 MANUAL_PROFILE = "manual"  # no account in config: sign in by hand on this profile
+# Spare profile only: what the user types on the sign-in form, to save the account once signed in.
+_READ_TYPED = """JSON.stringify(['sign-in-email-input', 'sign-in-password-input'].map((id) =>
+  (document.querySelector(`input[data-testid="${id}"]`) || {}).value || ''))"""
 AUTO_VOICE = "Auto-select (ElevenLabs tự chọn giọng)"
 SRT_IDLE = "Tạo voice từ phụ đề…"
 SRT_BUSY = "Dừng tạo voice"
@@ -71,6 +75,9 @@ class MainWindow(QMainWindow):
         self._srt_plan: list | None = None  # cues to voice: the job starts once the settings are applied
         self._srt_tried: set[str] = set()  # accounts used for this subtitle (out of credits: next one)
         self._voice_job: VoiceJob | None = None
+        self._typed = ("", "")  # (email, password) typed by hand on the spare profile, kept in memory only
+        self._capture = QTimer(self, interval=1000)
+        self._capture.timeout.connect(self._read_typed)
 
         self.combo = QComboBox()
         self.combo.setMinimumWidth(260)
@@ -467,6 +474,11 @@ class MainWindow(QMainWindow):
         if old_page is not None:
             old_page.deleteLater()
         self.page.urlChanged.connect(self._refresh_signed_in)
+        self._typed = ("", "")
+        if account_id == MANUAL_PROFILE:
+            self._capture.start()
+        else:
+            self._capture.stop()
         if account_id != MANUAL_PROFILE:  # manual: nothing to fill, sign in by hand
             self.autofill = LoginAutofill(
                 self.page,
@@ -485,6 +497,8 @@ class MainWindow(QMainWindow):
         signed_in = is_signed_in_url(url) and url.path().rstrip("/") != "/app"
         if signed_in and not signed_in_by_autofill:
             self._set_status("Đã đăng nhập.")
+        if signed_in and self._current_id == MANUAL_PROFILE and self._typed[1]:
+            self._save_manual_account()
         if signed_in and self._preloader is None:
             self.preload_voices(url)  # API only: no navigation, fine in tests too
         if self._start_url:  # tests: no automatic navigation
@@ -496,6 +510,53 @@ class MainWindow(QMainWindow):
             # After sign-in: open Text to Speech once and apply the saved settings.
             self._auto_tts_done = True
             self.apply_tts()  # opens the page first if needed (then applies on arrival)
+
+    def _read_typed(self) -> None:
+        if self._current_id == MANUAL_PROFILE and is_signin_url(self.page.url()):
+            self.page.runJavaScript(_READ_TYPED, 0, self._on_typed)
+
+    def _on_typed(self, result: object) -> None:
+        if self._current_id != MANUAL_PROFILE:
+            return
+        try:
+            email, password = (str(v).strip() for v in json.loads(result))
+        except (TypeError, ValueError):
+            return
+        if email and password:
+            self._typed = (email, password)
+
+    def _save_manual_account(self) -> None:
+        """Đăng nhập tay thành công: thêm (hoặc cập nhật mật khẩu) tài khoản vào config, secret 2FA để trống."""
+        email, password = self._typed
+        self._typed = ("", "")
+        current, problems = load_accounts(self._config_path)
+        if problems:  # saving now would drop the rows the loader skipped
+            self._set_status(f"Đã đăng nhập {email}, chưa lưu vào config vì config đang lỗi: {' '.join(problems)}")
+            return
+        account_id = account_id_for(email)
+        known = next((a for a in current if a.account_id == account_id), None)
+        if known:
+            current = [Account(a.account_id, a.email, password, a.totp_secret) if a is known else a for a in current]
+        else:
+            current.append(Account(account_id, email, password, ""))
+        try:
+            save_accounts(current, self._config_path)
+        except OSError as error:
+            self._set_status(f"Đã đăng nhập {email}, không lưu được config: {error}")
+            return
+        # Keep this signed-in page: only the list changes.
+        self.accounts = current
+        self._current_id = account_id
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItems([a.email for a in current])
+        self.combo.setCurrentIndex([a.account_id for a in current].index(account_id))
+        self.combo.blockSignals(False)
+        self._capture.stop()
+        save_last(account_id)
+        self.config_label.clear()
+        self.config_label.setVisible(False)
+        self._set_status(f"Đã lưu tài khoản {email} vào config (chưa có secret 2FA: thêm trong Config… nếu cần).")
 
     def _set_status(self, message: str) -> None:
         self.status_label.setText(message)

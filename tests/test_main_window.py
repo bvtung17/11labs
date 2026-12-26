@@ -468,3 +468,54 @@ def test_manual_account_switch_cancels_subtitle_job(srt_window):
     job = _running_job(window, srt)
     window.combo.setCurrentIndex(1)
     assert job.stopped and window._srt_plan is None
+
+
+@pytest.fixture
+def empty_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "APP_DIR", tmp_path / "appdata")
+    monkeypatch.setattr(browser, "_profiles", {})
+    path = tmp_path / "accounts.json"
+    path.write_text(json.dumps({"accounts": []}), encoding="utf-8")
+    return path
+
+
+HOME = "https://elevenlabs.io/app/home"
+
+
+def test_manual_sign_in_saved_to_config_without_secret(empty_config):
+    window = make(empty_config)
+    assert window._current_id == main_window.MANUAL_PROFILE
+    page = window.page
+    window._on_typed(json.dumps(["me@x.com", "pw1"]))  # what the user typed on the sign-in page
+    window._refresh_signed_in(QUrl(HOME))
+    saved = json.loads(empty_config.read_text(encoding="utf-8"))["accounts"]
+    assert saved == [{"email": "me@x.com", "password": "pw1", "totp_secret": ""}]
+    assert window.combo.currentText() == "me@x.com" and window.page is page  # stays signed in, no reload
+    assert accounts.load_last() == accounts.account_id_for("me@x.com")
+    assert "me@x.com" in window.status_label.text() and not window.config_label.isVisible()
+
+
+def test_manual_sign_in_of_known_account_updates_password_keeps_secret(config, monkeypatch):
+    window = make(config)
+    window._current_id = main_window.MANUAL_PROFILE  # e.g. signed in by hand on the spare profile
+    raw = json.loads(config.read_text(encoding="utf-8"))
+    raw["accounts"][1]["totp_secret"] = "JBSWY3DPEHPK3PXP"
+    config.write_text(json.dumps(raw), encoding="utf-8")
+    window._on_typed(json.dumps(["TWO@x.com", "new-pass"]))
+    window._refresh_signed_in(QUrl(HOME))
+    saved = json.loads(config.read_text(encoding="utf-8"))["accounts"]
+    assert len(saved) == 2 and saved[1] == {"email": "two@x.com", "password": "new-pass", "totp_secret": "JBSWY3DPEHPK3PXP"}
+
+
+def test_manual_sign_in_without_typed_password_saves_nothing(empty_config):
+    window = make(empty_config)
+    window._on_typed(json.dumps(["me@x.com", ""]))  # e.g. "Sign in with Google"
+    window._refresh_signed_in(QUrl(HOME))
+    assert json.loads(empty_config.read_text(encoding="utf-8"))["accounts"] == []
+
+
+def test_configured_account_never_captures_typing(config):
+    window = make(config)
+    window._on_typed(json.dumps(["one@x.com", "typed"]))
+    window._refresh_signed_in(QUrl(HOME))
+    assert json.loads(config.read_text(encoding="utf-8"))["accounts"][0]["password"] == "p1"
