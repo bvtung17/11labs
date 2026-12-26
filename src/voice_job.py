@@ -104,7 +104,7 @@ class VoiceJob(QObject):
         reasons = {
             "blocked": "ElevenLabs tạm khóa gói free từ mạng (địa chỉ IP) này (\"Unusual activity detected\"). "
                        "Đổi tài khoản free không giúp được; chờ ElevenLabs mở lại hoặc dùng tài khoản trả phí.",
-            "clear-missing": "Không tìm thấy nút xóa văn bản (Clear text) trên trang.",
+            "clear-missing": "Không xóa được văn bản cũ trong ô soạn (trang đã đổi cấu trúc).",
             "paste-mismatch": "Văn bản trong ô soạn khác văn bản đã dán.",
             "left-page": "Đã rời trang Text to Speech.",
         }

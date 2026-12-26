@@ -264,6 +264,7 @@ def generate_script(text: str, filename: str, run_id: str, voice: str = "") -> s
     Đo 2026-12-23: ô soạn là TipTap (.ProseMirror, ``editor.getJSON()``), dán = sự kiện paste
     (xuống dòng thành hardBreak, trang đếm 1 ký tự); free tier có thể bị chặn bằng hộp thoại
     "Unusual activity detected". Audio lấy qua API History (cùng token với AUTH_HOOK).
+    Xóa chữ cũ bằng ``editor.commands.deleteRange`` trong khối người nói, không bấm nút X.
     Hết credit -> {"status": "quota"}: kiểm trước bằng /v1/user/subscription (character_limit -
     character_count, đo 2026-12-23) và bắt thông báo lỗi quota trên trang (chưa đo được).
     ``voice`` (rỗng = Auto-select): trước Generate giọng trên trang phải đúng ("voice-mismatch" nếu không);
@@ -295,9 +296,11 @@ def generate_script(text: str, filename: str, run_id: str, voice: str = "") -> s
     const now = content();
     if (now === text) { job.phase = 'snapshot'; }
     else if (now) {
-      const clear = [...document.querySelectorAll('button[aria-label="Clear text"]')].find(vis);
-      if (!clear) return {status: 'clear-missing'};
-      press(clear);
+      // Delete only the text inside the speaker node: the X ("Clear text") drops the whole speaker
+      // block and the new one comes back with the default voice (real run 2026-12-26).
+      const node = ed.editor.state.doc.firstChild;
+      if (!ed.editor.commands || !ed.editor.commands.deleteRange || !node) return {status: 'clear-missing'};
+      ed.editor.commands.deleteRange({from: 1, to: 1 + node.content.size});
       return {status: 'clearing'};
     } else {
       job.pastes = (job.pastes || 0) + 1;

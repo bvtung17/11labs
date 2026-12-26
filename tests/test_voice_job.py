@@ -166,3 +166,13 @@ def test_generated_with_another_voice_is_not_saved(tmp_path):
     result = run(page, todo, voice=VOICE)
     assert result["status"] == "error" and "Roger" in result["message"]
     assert not todo[0].path.exists()
+
+
+def test_old_text_cleared_without_the_x_button_keeps_the_voice(tmp_path):
+    # Real run 2026-12-26: the X (Clear text) dropped the speaker block, and its voice with it.
+    page = load()
+    js(page, "window.content = 'ádsadsđs'; 1")
+    result = run(page, parts(tmp_path, "Một.", "Hai."), voice=VOICE, select_script=lambda name: "JSON.stringify({status: 'x'})")
+    assert result["status"] == "done", result
+    assert generated(page) == ["Một.", "Hai."] and history_voices(page) == [VOICE, VOICE]
+    assert not js(page, "!!window.clearPressed")

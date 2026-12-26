@@ -26,9 +26,16 @@ const ed = document.getElementById('ed');
 const draw = () => { document.getElementById('speaker').textContent = window.content; };
 ed.editor = {getJSON: () => ({type: 'doc', content: [{type: 'dialogueNode', content: window.content
   ? window.content.split('\n').flatMap((t, i) => (i ? [{type: 'hardBreak'}] : []).concat(t ? [{type: 'text', text: t}] : []))
-  : undefined}]})};
+  : undefined}]}),
+  // TipTap API (measured 2026-12-26): the speaker node starts at 0, its text at 1..1+content.size.
+  get state() { return {doc: {firstChild: {content: {size: window.content.length}}}}; },
+  commands: {deleteRange: ({from, to}) => {
+    window.content = window.content.slice(0, from - 1) + window.content.slice(to - 1); draw(); return true; }}};
 ed.addEventListener('paste', (e) => { e.preventDefault(); window.content += e.clipboardData.getData('text/plain'); draw(); });
-document.getElementById('clear').addEventListener('click', () => { window.content = ''; draw(); });
+// Real (2026-12-26): the X removes the whole speaker block; the new block has the default voice.
+document.getElementById('clear').addEventListener('click', () => {
+  window.content = ''; draw(); window.clearPressed = true;
+  document.getElementById('voice').textContent = 'Roger - Laid-Back'; });
 const gen = document.getElementById('gen');
 gen.addEventListener('click', () => {
   if (window.blockFree) {
