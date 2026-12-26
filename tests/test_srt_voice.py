@@ -112,3 +112,21 @@ def test_plan_reports_unreadable_file(tmp_path):
     bad.write_bytes(b"\xff\xfe\x00broken")
     parts, errors = plan_parts(bad)
     assert parts == [] and errors and "UTF-8" in errors[0]
+
+
+def test_voice_file_with_bar_separators():
+    # The user's voice file (02-VOICE-*.txt, 2026-12-26): one sentence per line ending in " |",
+    # last line without it. The bar is a separator, not something to read aloud.
+    cues, errors = parse_srt("Mẹ bạn đã ra khỏi rạp phim. |\nBốn mươi giây sau, bà chạy ngược vào. |\nY hệt cách mẹ làm.\n")
+    assert errors == []
+    assert [c.text for c in cues] == ["Mẹ bạn đã ra khỏi rạp phim.", "Bốn mươi giây sau, bà chạy ngược vào.",
+                                      "Y hệt cách mẹ làm."]
+
+
+def test_plan_accepts_txt_and_names_folder_after_it(tmp_path):
+    txt = tmp_path / "02-VOICE-suat-chieu-cuoi.txt"
+    txt.write_text("Câu một. |\nCâu hai.", encoding="utf-8")
+    parts, errors = plan_parts(txt)
+    assert errors == [] and [p.path for p in parts] == [
+        tmp_path / "02-VOICE-suat-chieu-cuoi" / "1.mp3", tmp_path / "02-VOICE-suat-chieu-cuoi" / "2.mp3"]
+    assert parts[0].text == "Câu một."

@@ -306,7 +306,8 @@ class MainWindow(QMainWindow):
                 self._srt_idle()
                 self._set_status("Tạo voice: đã dừng.")
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Chọn file phụ đề", "", "Phụ đề SRT (*.srt)")
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn file phụ đề", "",
+                                              "Phụ đề / lời voice (*.srt *.txt);;Mọi file (*)")
         if path:
             self.start_srt(Path(path))
 

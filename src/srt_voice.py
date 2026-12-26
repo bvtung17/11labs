@@ -67,6 +67,7 @@ def parse_srt(content: str) -> tuple[list[Cue], list[str]]:
             texts = lines  # plain text: one sentence per line
         for text in texts:
             text = re.sub(r"\s+", " ", _FORMATTING.sub("", text)).strip()
+            text = re.sub(r"\s*\|$", "", text)  # voice files end each sentence with " |": a separator, not speech
             label = f"Câu {len(cues) + 1}"
             if not text:
                 errors.append(f"{label}: không có lời.")
